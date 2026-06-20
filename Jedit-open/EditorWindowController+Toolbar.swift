@@ -175,10 +175,17 @@ extension EditorWindowController {
     func saveToolbarConfiguration() {
         guard let toolbar = cachedToolbar else { return }
         let identifiers = toolbar.items.map { $0.itemIdentifier.rawValue }
+
+        // ツールバー構成はファイル本文ではなく、presetData として拡張属性（xattr）に
+        // 保存される UI 状態である。ここで presetDataEdited を立てて書類を dirty 化
+        // すると、autosavesInPlace の autosave（または close() の退避書き込み）で
+        // ファイル本文が書き戻され、内容を一切変えていないのに変更日時が更新されて
+        // しまう。そのため dirty 化はせず presetData の値だけ更新する。実際の永続化は
+        // windowWillClose / applicationWillTerminate / 保存時の拡張属性書き込み
+        // （いずれも mtime を変えない）に委ねる。
         textDocument?.presetData?.view.toolbarItemIdentifiers = identifiers
         // displayMode を保存
         textDocument?.presetData?.view.toolbarDisplayMode = Int(toolbar.displayMode.rawValue)
-        textDocument?.presetDataEdited = true
     }
 
     /// ツールバー設定を復元
