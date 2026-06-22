@@ -185,6 +185,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 // ファイルドロップ等で既にドキュメントが開かれていれば何もしない
                 if !NSDocumentController.shared.documents.isEmpty { return }
 
+                // ログイン時の自動起動（バックグラウンド起動）では、ウィンドウも
+                // オープンパネルも開かず静かに待機する。Dock アイコンをクリックすれば
+                // applicationShouldHandleReopen が startupOption に従って書類/パネルを開く。
+                if self.isLikelyLoginLaunch() { return }
+
                 let startupResult = self.handleStartupOption()
                 if startupResult == .newDocument {
                     // Default プリセットで新規書類を作成
@@ -490,6 +495,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         default:
             return .doNothing
         }
+    }
+
+    /// ログイン時の自動起動による起動かどうかを推定する。
+    /// 自動起動（ログイン項目）が有効、かつアプリがバックグラウンドで起動された
+    /// （= 最前面でない）場合に true を返す。macOS はログイン項目を非アクティブ
+    /// 状態で起動するため、これを手掛かりにユーザーによる手動起動と区別する。
+    /// 自動起動を有効にしていないユーザーでは常に false となり、通常起動を誤って
+    /// 抑制することはない。
+    private func isLikelyLoginLaunch() -> Bool {
+        guard UserDefaults.standard.bool(forKey: UserDefaults.Keys.autoStartOption) else {
+            return false
+        }
+        return !NSApp.isActive
     }
 
     // MARK: - Dock Menu
