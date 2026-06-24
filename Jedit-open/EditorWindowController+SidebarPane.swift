@@ -73,10 +73,12 @@ extension EditorWindowController {
                                                             contentView: contentView)
 
         // sidebar コンテナ
-        let sidebar = NSView()
+        // 背景は updateLayer() で現在の外観に合わせて再解決する。
+        // (cgColor を一度だけ代入すると静的スナップショットになり、
+        //  ライト⇄ダーク切替に追従せず背景が白いまま残るため。)
+        let sidebar = SidebarPaneContainerView()
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         sidebar.wantsLayer = true
-        sidebar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         contentView.addSubview(sidebar, positioned: .below, relativeTo: splitView)
 
         let widthConstraint = sidebar.widthAnchor.constraint(equalToConstant: 0)
@@ -258,6 +260,22 @@ extension EditorWindowController {
         }
         let currently = isSidebarPaneVisible(providerIdentifier: resolvedID)
         setSidebarPaneVisible(!currently, providerIdentifier: resolvedID)
+    }
+}
+
+// MARK: - Container
+
+/// サイドバーの背景コンテナ。
+/// `updateLayer()` で背景色を再解決することで、ライト⇄ダークの外観切替に
+/// 追従させる。`layer.backgroundColor` に cgColor を直接代入すると外観変更時に
+/// 更新されず、ダークモードで背景が白いまま残ってしまうのを防ぐ。
+final class SidebarPaneContainerView: NSView {
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        super.updateLayer()
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
     }
 }
 
