@@ -38,15 +38,30 @@
 			<string>$(PRODUCT_MODULE_NAME).Document</string>
 		</dict>
 		<dict>
+			<key>CFBundleTypeIconFile</key>
+			<string>PlainText</string>
 			<key>CFBundleTypeName</key>
 			<string>Generic Text</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+			</array>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).Document</string>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Generic Data</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>None</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>public.text</string>
 				<string>public.data</string>
 			</array>
 			<key>NSDocumentClass</key>
@@ -93,6 +108,22 @@
 		<key>LSItemContentTypes</key>
 		<array>
 			<string>net.daringfireball.markdown</string>
+		</array>
+		<key>NSDocumentClass</key>
+		<string>$(PRODUCT_MODULE_NAME).Document</string>
+	</dict>
+	<dict>
+		<key>CFBundleTypeIconFile</key>
+		<string>PlainText</string>
+		<key>CFBundleTypeName</key>
+		<string>JSON Document</string>
+		<key>CFBundleTypeRole</key>
+		<string>Editor</string>
+		<key>LSHandlerRank</key>
+		<string>Alternate</string>
+		<key>LSItemContentTypes</key>
+		<array>
+			<string>public.json</string>
 		</array>
 		<key>NSDocumentClass</key>
 		<string>$(PRODUCT_MODULE_NAME).Document</string>
