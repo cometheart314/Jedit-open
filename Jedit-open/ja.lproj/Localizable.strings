@@ -429,6 +429,8 @@
 "Preview" = "プレビュー";
 "Character Attributes" = "文字属性";
 "Paragraph Attributes" = "段落属性";
+"Copy character attributes from the document selection" = "書類の選択部分の文字属性をコピー";
+"Copy paragraph attributes from the document selection" = "書類の選択部分の段落属性をコピー";
 "Font Family" = "フォントファミリー";
 "Font Size" = "フォントサイズ";
 "Font Weight" = "フォントウェイト";

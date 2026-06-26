@@ -247,8 +247,9 @@ class ImageResizeController: NSObject {
         let panel = ImageResizePanel()
         resizePanel = panel
 
-        // Configure panel
-        panel.configure(with: currentSize)
+        // Configure panel（Revert 用に画像本来のサイズも渡す）
+        let naturalSize = originalImage?.size ?? currentSize
+        panel.configure(with: currentSize, naturalSize: naturalSize)
 
         // Set up callbacks
         panel.onSizeChange = { [weak self] newSize in
@@ -257,6 +258,10 @@ class ImageResizeController: NSObject {
 
         panel.onApply = { [weak self] newSize in
             self?.applyResize(to: newSize, in: textView)
+        }
+
+        panel.onRevert = { [weak self] newSize in
+            self?.revertResize(to: newSize, in: textView)
         }
 
         panel.onCancel = { [weak self] in
@@ -281,11 +286,29 @@ class ImageResizeController: NSObject {
     }
 
     private func applyResize(to newSize: NSSize, in textView: NSTextView) {
+        guard commitResize(to: newSize, in: textView) else { return }
+        // Apply は終了操作なので状態をクリア（パネルも閉じられる）
+        clearState()
+    }
+
+    /// Revert: 画像本来のサイズに戻して即適用する。
+    /// パネルは閉じないため状態は保持し、以後の undo 基準となる originalSize を
+    /// 戻した後のサイズに更新する。
+    private func revertResize(to newSize: NSSize, in textView: NSTextView) {
+        guard commitResize(to: newSize, in: textView) else { return }
+        // 戻した後のサイズを新しい基準にする（次の Apply / undo の oldSize）
+        originalSize = newSize
+    }
+
+    /// アタッチメントを newSize で置き換える共通処理（undo 登録・dirty 追跡・
+    /// 再レイアウトまで）。成功時 true。applyResize / revertResize から呼ぶ。
+    @discardableResult
+    private func commitResize(to newSize: NSSize, in textView: NSTextView) -> Bool {
         guard let textStorage = textView.textStorage,
               let range = currentAttachmentRange,
               let oldSize = originalSize,
               let image = originalImage else {
-            return
+            return false
         }
 
         // Register undo before making the change
@@ -341,9 +364,7 @@ class ImageResizeController: NSObject {
         }
 
         textView.needsDisplay = true
-
-        // Clear state
-        clearState()
+        return true
     }
 
     private func cancelResize(in textView: NSTextView) {

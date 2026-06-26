@@ -44,7 +44,7 @@
 "Ivx-O4-biA.title" = "著作権";
 
 /* Class = "NSTextFieldCell"; title = "Header"; ObjectID = "Klz-gu-Rb4"; */
-"Klz-gu-Rb4.title" = "ヘッダ";
+"Klz-gu-Rb4.title" = "ヘッダー";
 
 /* Class = "NSMenuItem"; title = "Page Number"; ObjectID = "LOF-pO-vYp"; */
 "LOF-pO-vYp.title" = "ページ番号";
@@ -56,7 +56,7 @@
 "Q76-tm-foh.title" = "右";
 
 /* Class = "NSButtonCell"; title = "Ruler"; ObjectID = "QHC-lR-3s7"; */
-"QHC-lR-3s7.title" = "ルーラ";
+"QHC-lR-3s7.title" = "ルーラー";
 
 /* Class = "NSWindow"; title = "Page Layout"; ObjectID = "QvC-M9-y7g"; */
 "QvC-M9-y7g.title" = "ページレイアウト";
@@ -71,7 +71,7 @@
 "UGY-m2-yw5.title" = "修正時刻";
 
 /* Class = "NSButtonCell"; title = "Ruler"; ObjectID = "W3I-Dp-cpF"; */
-"W3I-Dp-cpF.title" = "ルーラ";
+"W3I-Dp-cpF.title" = "ルーラー";
 
 /* Class = "NSMenuItem"; title = "Document Title"; ObjectID = "WWy-6r-XTr"; */
 "WWy-6r-XTr.title" = "書類タイトル";
@@ -134,7 +134,7 @@
 "soH-EI-xKA.title" = "ユーザ名";
 
 /* Class = "NSTextFieldCell"; title = "Footer"; ObjectID = "tRY-s8-HeA"; */
-"tRY-s8-HeA.title" = "フッタ";
+"tRY-s8-HeA.title" = "フッター";
 
 /* Class = "NSButtonCell"; title = "Revert to Defaults"; ObjectID = "vfB-3q-ODm"; */
 "vfB-3q-ODm.title" = "デフォルトに戻す";

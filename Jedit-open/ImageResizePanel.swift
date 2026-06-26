@@ -38,15 +38,20 @@ class ImageResizePanel: NSPanel {
     private var aspectRatioCheckbox: NSButton!
     private var applyButton: NSButton!
     private var cancelButton: NSButton!
+    private var revertButton: NSButton!
 
     private var originalSize: NSSize = .zero
     private var currentSize: NSSize = .zero
+    /// 画像本来のサイズ（ペースト時のオリジナルサイズ）。Revert の戻し先。
+    private var naturalSize: NSSize = .zero
     private var isUpdatingFields = false
 
     // Callback when size changes
     var onSizeChange: ((NSSize) -> Void)?
     var onApply: ((NSSize) -> Void)?
     var onCancel: (() -> Void)?
+    /// Revert（元に戻す）が押され、画像本来のサイズを適用するとき
+    var onRevert: ((NSSize) -> Void)?
 
     // MARK: - Initialization
 
@@ -76,6 +81,8 @@ class ImageResizePanel: NSPanel {
         let fieldWidth: CGFloat = 80
         let rowHeight: CGFloat = 24
         let spacing: CGFloat = 8
+        let buttonWidth: CGFloat = 80
+        let buttonSpacing: CGFloat = 12
         let labelFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
 
         // ラベルの最大幅を動的に計算
@@ -86,8 +93,10 @@ class ImageResizePanel: NSPanel {
 
         // フィールド開始位置
         let fieldX = margin + labelWidth + spacing
-        // パネル幅を計算
-        let panelWidth = max(fieldX + fieldWidth + 4 + 30 + margin, 280)
+        // パネル幅を計算（フィールド領域と、左下 Revert + Cancel + Apply の
+        // 3 ボタンが重ならない幅の大きい方を採用）
+        let buttonRowWidth = margin * 2 + buttonWidth * 3 + buttonSpacing * 2
+        let panelWidth = max(max(fieldX + fieldWidth + 4 + 30 + margin, 280), buttonRowWidth)
         // パネル高さ（ボタンを下に余裕を持たせる）
         let panelHeight: CGFloat = 220
 
@@ -167,8 +176,6 @@ class ImageResizePanel: NSPanel {
         contentView.addSubview(scaleLabel)
 
         // Buttons（下に余裕を持たせる）
-        let buttonWidth: CGFloat = 80
-        let buttonSpacing: CGFloat = 12
         let buttonY: CGFloat = 10
 
         cancelButton = NSButton(title: "Cancel".localized, target: self, action: #selector(cancelClicked(_:)))
@@ -192,13 +199,25 @@ class ImageResizePanel: NSPanel {
         )
         applyButton.keyEquivalent = "\r"
         contentView.addSubview(applyButton)
+
+        // Revert button（左下に配置：元の画像サイズに戻す）
+        revertButton = NSButton(title: "Revert".localized, target: self, action: #selector(revertClicked(_:)))
+        revertButton.bezelStyle = .rounded
+        revertButton.frame = NSRect(
+            x: margin,
+            y: buttonY,
+            width: buttonWidth,
+            height: 28
+        )
+        contentView.addSubview(revertButton)
     }
 
     // MARK: - Public Methods
 
-    func configure(with size: NSSize) {
+    func configure(with size: NSSize, naturalSize: NSSize) {
         originalSize = size
         currentSize = size
+        self.naturalSize = (naturalSize.width > 0 && naturalSize.height > 0) ? naturalSize : size
         updateFields()
         scaleSlider.doubleValue = 100
         scaleLabel.stringValue = "100%"
@@ -309,6 +328,17 @@ class ImageResizePanel: NSPanel {
 
         onApply?(currentSize)
         close()
+    }
+
+    @objc private func revertClicked(_ sender: NSButton) {
+        // 画像本来のサイズ（ペースト時のオリジナルサイズ）に戻して即適用する。
+        // パネルは閉じない（戻した後にさらに調整・適用できる）。
+        self.makeFirstResponder(nil)
+        guard naturalSize.width > 0 && naturalSize.height > 0 else { return }
+        currentSize = naturalSize
+        updateFields()
+        updateScale()
+        onRevert?(currentSize)
     }
 
     @objc private func cancelClicked(_ sender: NSButton) {

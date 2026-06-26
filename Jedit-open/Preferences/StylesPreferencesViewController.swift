@@ -105,6 +105,10 @@ class StylesPreferencesViewController: NSViewController {
     // プレビュー
     private var previewTextView: NSTextView!
 
+    // 選択範囲から属性をコピーするボタン
+    private var charAttrsCopyButton: NSButton!
+    private var paraAttrsCopyButton: NSButton!
+
     private var selectedStyleIndex: Int = -1
 
     private var isUpdatingUI = false
@@ -311,7 +315,13 @@ class StylesPreferencesViewController: NSViewController {
         y -= 80
 
         // ── 文字属性 ──
+        let charHeaderTop = y
         y = addSectionHeader("Character Attributes".localized, at: y)
+        charAttrsCopyButton = addCopyButton(
+            at: charHeaderTop,
+            toolTip: "Copy character attributes from the document selection".localized,
+            action: #selector(copyCharacterAttributesFromSelection(_:))
+        )
 
         // Font Family
         (fontFamilyCheckBox, fontFamilyPopUp, y) = addPopUpRow(
@@ -433,7 +443,13 @@ class StylesPreferencesViewController: NSViewController {
         y -= 16
 
         // ── 段落属性 ──
+        let paraHeaderTop = y
         y = addSectionHeader("Paragraph Attributes".localized, at: y)
+        paraAttrsCopyButton = addCopyButton(
+            at: paraHeaderTop,
+            toolTip: "Copy paragraph attributes from the document selection".localized,
+            action: #selector(copyParagraphAttributesFromSelection(_:))
+        )
 
         // Alignment
         (alignmentCheckBox, alignmentPopUp, y) = addPopUpRow(
@@ -532,6 +548,22 @@ class StylesPreferencesViewController: NSViewController {
         editorContentView.addSubview(separator)
 
         return y - 30
+    }
+
+    /// セクションヘッダーの右端に「コピー」ボタンを追加する。
+    /// 書類の選択範囲から属性を取り込むために使う。
+    private func addCopyButton(at headerTop: CGFloat, toolTip: String, action: Selector) -> NSButton {
+        let button = NSButton(title: "Copy".localized, target: self, action: action)
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: 11)
+        button.toolTip = toolTip
+        button.sizeToFit()
+        let width = max(button.frame.width, 48)
+        // セクションヘッダーのラベル (y - 18, 高さ 18) に揃えて右端へ配置
+        button.frame = NSRect(x: 368 - width, y: headerTop - 19, width: width, height: 20)
+        editorContentView.addSubview(button)
+        return button
     }
 
     /// チェックボックス + ポップアップメニューの行を追加
@@ -693,7 +725,7 @@ class StylesPreferencesViewController: NSViewController {
 
     // MARK: - Update Editor UI
 
-    private func updateEditorForSelection() {
+    private func updateEditorForSelection(scrollToTop: Bool = true) {
         isUpdatingUI = true
         defer { isUpdatingUI = false }
 
@@ -835,7 +867,9 @@ class StylesPreferencesViewController: NSViewController {
         updatePreview()
 
         // 右パネルを先頭にスクロール
-        editorContentView.scroll(NSPoint(x: 0, y: editorContentView.frame.height))
+        if scrollToTop {
+            editorContentView.scroll(NSPoint(x: 0, y: editorContentView.frame.height))
+        }
     }
 
     private func updateCheckBoxAndControl(_ checkBox: NSButton, control: NSView?, hasValue: Bool) {
@@ -1181,6 +1215,138 @@ class StylesPreferencesViewController: NSViewController {
 
         saveStyle(style)
         updatePreview()
+    }
+
+    // MARK: - Copy Attributes from Selection
+
+    /// 文字属性を書類の選択範囲からコピーする
+    @objc private func copyCharacterAttributesFromSelection(_ sender: Any) {
+        guard !isUpdatingUI, selectedStyleIndex >= 0,
+              let attrs = selectionAttributes() else {
+            NSSound.beep()
+            return
+        }
+        var style = styleManager.styles[selectedStyleIndex]
+
+        if let font = attrs[.font] as? NSFont {
+            style.fontFamily = font.familyName ?? font.fontName
+            style.fontSize = font.pointSize
+            style.fontWeight = fontWeight(from: font)
+            style.isItalic = font.fontDescriptor.symbolicTraits.contains(.italic)
+        }
+
+        if let color = attrs[.foregroundColor] as? NSColor {
+            style.foregroundColor = CodableColor(color)
+        }
+        style.backgroundColor = (attrs[.backgroundColor] as? NSColor).map { CodableColor($0) }
+
+        if let us = underlineStyle(from: (attrs[.underlineStyle] as? Int) ?? 0) {
+            style.underlineStyle = us
+            style.underlineColor = (attrs[.underlineColor] as? NSColor).map { CodableColor($0) }
+        } else {
+            style.underlineStyle = nil
+            style.underlineColor = nil
+        }
+
+        if let ss = underlineStyle(from: (attrs[.strikethroughStyle] as? Int) ?? 0) {
+            style.strikethroughStyle = ss
+            style.strikethroughColor = (attrs[.strikethroughColor] as? NSColor).map { CodableColor($0) }
+        } else {
+            style.strikethroughStyle = nil
+            style.strikethroughColor = nil
+        }
+
+        let baseline = (attrs[.baselineOffset] as? CGFloat) ?? 0
+        style.baselineOffset = baseline != 0 ? baseline : nil
+        let kerning = (attrs[.kern] as? CGFloat) ?? 0
+        style.kern = kerning != 0 ? kerning : nil
+        let superscript = (attrs[.superscript] as? Int) ?? 0
+        style.superscript = superscript != 0 ? superscript : nil
+        if let ligature = attrs[.ligature] as? Int {
+            style.ligature = ligature
+        }
+
+        saveStyle(style)
+        updateEditorForSelection(scrollToTop: false)
+    }
+
+    /// 段落属性を書類の選択範囲からコピーする
+    @objc private func copyParagraphAttributesFromSelection(_ sender: Any) {
+        guard !isUpdatingUI, selectedStyleIndex >= 0,
+              let attrs = selectionAttributes(),
+              let para = attrs[.paragraphStyle] as? NSParagraphStyle else {
+            NSSound.beep()
+            return
+        }
+        var style = styleManager.styles[selectedStyleIndex]
+
+        style.alignment = textAlignment(from: para.alignment)
+        style.lineSpacing = para.lineSpacing != 0 ? para.lineSpacing : nil
+        style.paragraphSpacing = para.paragraphSpacing != 0 ? para.paragraphSpacing : nil
+        style.paragraphSpacingBefore = para.paragraphSpacingBefore != 0 ? para.paragraphSpacingBefore : nil
+        style.headIndent = para.headIndent != 0 ? para.headIndent : nil
+        style.tailIndent = para.tailIndent != 0 ? para.tailIndent : nil
+        style.firstLineHeadIndent = para.firstLineHeadIndent != 0 ? para.firstLineHeadIndent : nil
+        style.lineHeightMultiple = para.lineHeightMultiple != 0 ? para.lineHeightMultiple : nil
+        style.hyphenationFactor = para.hyphenationFactor != 0 ? para.hyphenationFactor : nil
+
+        saveStyle(style)
+        updateEditorForSelection(scrollToTop: false)
+    }
+
+    /// 最前面の書類の選択範囲（挿入ポイントなら typingAttributes）の属性を返す
+    private func selectionAttributes() -> [NSAttributedString.Key: Any]? {
+        guard let window = NSApp.frontmostDocumentWindow(),
+              let windowController = window.windowController as? EditorWindowController,
+              let textView = windowController.currentTextView(),
+              let textStorage = textView.textStorage else {
+            return nil
+        }
+
+        let range = textView.selectedRange()
+        if range.length == 0 {
+            return textView.typingAttributes
+        }
+        guard range.location < textStorage.length else {
+            return textView.typingAttributes
+        }
+        return textStorage.attributes(at: range.location, effectiveRange: nil)
+    }
+
+    /// NSFont の重みを最も近い FontWeight 列挙にマッピングする
+    private func fontWeight(from font: NSFont) -> FontWeight {
+        let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+        let weightValue = (traits?[.weight] as? CGFloat) ?? NSFont.Weight.regular.rawValue
+        let candidates: [(FontWeight, CGFloat)] = [
+            (.ultraLight, NSFont.Weight.ultraLight.rawValue),
+            (.thin, NSFont.Weight.thin.rawValue),
+            (.light, NSFont.Weight.light.rawValue),
+            (.regular, NSFont.Weight.regular.rawValue),
+            (.medium, NSFont.Weight.medium.rawValue),
+            (.semibold, NSFont.Weight.semibold.rawValue),
+            (.bold, NSFont.Weight.bold.rawValue),
+            (.heavy, NSFont.Weight.heavy.rawValue),
+            (.black, NSFont.Weight.black.rawValue)
+        ]
+        return candidates.min(by: { abs($0.1 - weightValue) < abs($1.1 - weightValue) })?.0 ?? .regular
+    }
+
+    /// NSUnderlineStyle の raw 値を UnderlineStyle 列挙にマッピングする（0 や下線なしは nil）
+    private func underlineStyle(from rawValue: Int) -> UnderlineStyle? {
+        if rawValue == 0 { return nil }
+        return UnderlineStyle(rawValue: rawValue) ?? .single
+    }
+
+    /// NSTextAlignment を TextAlignment 列挙にマッピングする
+    private func textAlignment(from nsAlignment: NSTextAlignment) -> TextAlignment {
+        switch nsAlignment {
+        case .left: return .left
+        case .center: return .center
+        case .right: return .right
+        case .justified: return .justified
+        case .natural: return .natural
+        @unknown default: return .natural
+        }
     }
 }
 
