@@ -869,8 +869,7 @@ extension JeditTextView {
     @discardableResult
     func pasteConvertedRTF(from pasteboard: NSPasteboard) -> Bool {
         guard let converted = convertedRTF(from: pasteboard) else { return false }
-        replaceString(in: selectedRange(), with: converted)
-        fixTextListRenderingAfterPaste()
+        replaceStringAndFixLists(in: selectedRange(), with: converted)
         return true
     }
 
@@ -1180,8 +1179,7 @@ extension JeditTextView {
                     // アプリ由来のハードコード黒文字色がダイナミック色に置き換わる。
                     // 画像のみ (RTFD なし) のときは従来通り super.paste に委譲する。
                     if hasRTFD, let normalized = self.readNormalizedRTFD(from: pasteboard) {
-                        self.replaceString(in: self.selectedRange(), with: normalized)
-                        self.fixTextListRenderingAfterPaste()
+                        self.replaceStringAndFixLists(in: self.selectedRange(), with: normalized)
                     } else {
                         self.performSuperPaste(sender)
                     }
@@ -1198,8 +1196,7 @@ extension JeditTextView {
             // HTML をリッチテキストとして取り込む。これが無いと書式が見つからず
             // プレーンテキストにフォールバックしてしまう。
             if let normalizedHTML = readNormalizedHTML(from: pasteboard) {
-                replaceString(in: selectedRange(), with: normalizedHTML)
-                fixTextListRenderingAfterPaste()
+                replaceStringAndFixLists(in: selectedRange(), with: normalizedHTML)
                 return
             }
         }
@@ -1299,8 +1296,7 @@ extension JeditTextView {
             // 差し込む (super 委譲だとダークモード非対応アプリ由来の黒文字が
             // そのまま入る)。画像のみのドロップは従来通り super に委譲する。
             if let normalized = readNormalizedRTFD(from: pboard) {
-                replaceString(in: selectedRange(), with: normalized)
-                fixTextListRenderingAfterPaste()
+                replaceStringAndFixLists(in: selectedRange(), with: normalized)
                 return true
             }
             return super.readSelection(from: pboard, type: type)
@@ -1322,22 +1318,36 @@ extension JeditTextView {
         // HTML (ブラウザ等からのリッチテキスト)。RTF が無くてもリッチとして取り込み、
         // ペースト経路と同じく色正規化・文字変換を適用する。
         if !isPlainText, let normalizedHTML = readNormalizedHTML(from: pboard) {
-            replaceString(in: selectedRange(), with: normalizedHTML)
-            fixTextListRenderingAfterPaste()
+            replaceStringAndFixLists(in: selectedRange(), with: normalizedHTML)
             return true
         }
         return super.readSelection(from: pboard, type: type)
     }
 
+    /// リッチテキストを範囲へ挿入し、挿入範囲に限定して NSTextList 描画を修復する。
+    /// 全ペースト/ドロップ経路で共通。挿入範囲だけをラウンドトリップ修復するため、
+    /// 文書中の他画像のサイズ破壊やビーチボール（全文書再エンコード）を防ぐ。
+    func replaceStringAndFixLists(in range: NSRange, with attributedString: NSAttributedString) {
+        let pastedLocation = range.location
+        replaceString(in: range, with: attributedString)
+        // 挿入後の貼り付け範囲 = [挿入開始位置, 挿入文字列長]
+        fixTextListRenderingAfterPaste(
+            pastedRange: NSRange(location: pastedLocation, length: attributedString.length))
+    }
+
     /// ペースト後に NSTextList のレンダリングを修復する
     /// TextKit 1 の NSLayoutManager は RTF デシリアライズ後に NSTextList 属性を
-    /// 正しくレンダリングしないバグがあるため、RTF ラウンドトリップで修復する
-    func fixTextListRenderingAfterPaste() {
+    /// 正しくレンダリングしないバグがあるため、RTF ラウンドトリップで修復する。
+    /// - Parameter pastedRange: 貼り付けた範囲。指定時はその段落範囲のみを
+    ///   ラウンドトリップ修復し、文書全体には触れない（既存画像の破壊・遅延を防止）。
+    ///   nil の場合は従来通り文書全体を対象とする（初回ロード経路用）。
+    func fixTextListRenderingAfterPaste(pastedRange: NSRange? = nil) {
         guard !isPlainText,
               let windowController = window?.windowController as? EditorWindowController,
               let textStorage = textStorage else { return }
         DispatchQueue.main.async {
-            windowController.fixTextListRenderingIfNeeded(in: textStorage, preservingSelection: true)
+            windowController.fixTextListRenderingIfNeeded(
+                in: textStorage, preservingSelection: true, pastedRange: pastedRange)
         }
     }
 

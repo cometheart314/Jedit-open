@@ -102,6 +102,13 @@ struct AttachmentBoundsInfo: Codable {
     let filename: String
     let width: CGFloat
     let height: CGFloat
+    /// 文書内の全添付における出現順インデックス（0 始まり）。
+    /// ファイル名はシリアライズで採番し直されるため照合の identity として不安定。
+    /// 出現順はラウンドトリップ／保存・読込で保たれる不変量なので、これを主キーに
+    /// して取り違え（A 画像のサイズが B 画像へ適用される縦横比破壊）を根治する。
+    /// 旧フォーマット（このフィールド無し）は nil となり、filename/location 照合へ
+    /// フォールバックする。
+    var order: Int? = nil
 }
 
 class Document: NSDocument {

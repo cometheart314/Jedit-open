@@ -1661,7 +1661,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     ///   位置を保存し、終了後に復元するか。ペーストの直後 (caret 位置を保ちたい
     ///   ケース) は true、初回ロードや一括書き換えでは false (余計な
     ///   setSelectedRange を発火させない)。
-    func fixTextListRenderingIfNeeded(in textStorage: NSTextStorage, preservingSelection: Bool = false) {
+    func fixTextListRenderingIfNeeded(in textStorage: NSTextStorage, preservingSelection: Bool = false, pastedRange: NSRange? = nil) {
         // RTF/RTFD ドキュメントのみ対象
         guard let docType = textDocument?.documentType,
               (docType == .rtf || docType == .rtfd) else { return }
@@ -1673,6 +1673,14 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // クラッシュするのを防ぐ。
         guard window != nil, textDocument != nil else { return }
 
+        // ペースト経路では貼り付けた段落範囲だけをラウンドトリップ修復する。
+        // 文書全体を再エンコードしないため、図の多い RTFD でもビーチボールが出ず、
+        // 範囲外の既存画像が一切触られない（サイズ破壊の根本回避）。
+        if let pastedRange = pastedRange {
+            fixTextListRenderingInPastedRange(pastedRange, in: textStorage, docType: docType)
+            return
+        }
+
         // textStorage にリスト属性が含まれているか確認
         var hasTextLists = false
         textStorage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: textStorage.length), options: [.longestEffectiveRangeNotRequired]) { value, _, stop in
@@ -1683,98 +1691,244 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         }
         guard hasTextLists else { return }
 
-        // 新しく作成された textView に対して RTF/RTFD ラウンドトリップを適用
-        if let textView = scrollView1?.documentView as? NSTextView {
-            // RTFD の場合、ラウンドトリップで添付ファイルの bounds 情報が失われるため保存
-            let savedBoundsInfo: [AttachmentBoundsInfo]?
-            if docType == .rtfd {
-                savedBoundsInfo = textDocument?.collectAttachmentBoundsMetadata()
-            } else {
-                savedBoundsInfo = nil
-            }
-
-            let fullRange = NSRange(location: 0, length: textStorage.length)
-
-            // RTF ラウンドトリップではカスタム属性 (.anchor) が失われるため、
-            // ラウンドトリップ前に保存し、後で復元する
-            var savedAnchors: [(range: NSRange, uuid: String)] = []
-            textStorage.enumerateAttribute(.anchor, in: fullRange, options: []) { value, attrRange, _ in
-                if let uuid = value as? String {
-                    savedAnchors.append((attrRange, uuid))
-                }
-            }
-
-            // ペースト直後に呼ばれた場合、replaceCharacters(in:withRTF:) は
-            // 選択範囲を末尾にリセットしてしまう。両ペインの caret/visible rect
-            // を保存し、ラウンドトリップ後に復元する。preservingSelection が
-            // true のときだけ実施。初回ロード経路で余分な setSelectedRange を
-            // 発火させると selection 通知が遅延 dispatch され、書類クローズ時
-            // のクラッシュを誘発するため、必要なケース (paste) のみに限定する。
-            let textView2 = preservingSelection ? scrollView2?.documentView as? NSTextView : nil
-            let savedSel1 = preservingSelection ? textView.selectedRange() : nil
-            let savedSel2 = textView2?.selectedRange()
-            let savedVisible1 = preservingSelection ? textView.visibleRect : nil
-            let savedVisible2 = textView2?.visibleRect
-
-            do {
-                if docType == .rtfd {
-                    // RTFD: 添付ファイル（画像・図形）を保持するため RTFD フォーマットを使用
-                    let rtfdData = try textStorage.data(from: fullRange, documentAttributes: [
-                        .documentType: NSAttributedString.DocumentType.rtfd
-                    ])
-                    textView.replaceCharacters(in: fullRange, withRTFD: rtfdData)
-                } else {
-                    // RTF: 添付ファイルなしの場合は RTF フォーマットを使用
-                    let rtfData = try textStorage.data(from: fullRange, documentAttributes: [
-                        .documentType: NSAttributedString.DocumentType.rtf
-                    ])
-                    textView.replaceCharacters(in: fullRange, withRTF: rtfData)
-                }
-            } catch {
-                #if DEBUG
-                Swift.print("fixTextListRenderingIfNeeded: RTF/RTFD round-trip failed: \(error)")
-                #endif
-            }
-
-            // RTFD ラウンドトリップで失われた添付ファイルの bounds 情報を復元
-            if let boundsInfo = savedBoundsInfo, !boundsInfo.isEmpty {
-                textDocument?.applyAttachmentBoundsMetadata(boundsInfo)
-            }
-
-            // RTF ラウンドトリップで失われたアンカー属性を復元
-            if !savedAnchors.isEmpty {
-                textStorage.beginEditing()
-                for (range, uuid) in savedAnchors {
-                    if range.location + range.length <= textStorage.length {
-                        textStorage.addAttribute(.anchor, value: uuid, range: range)
-                    }
-                }
-                textStorage.endEditing()
-            }
-
-            // 保存した選択範囲とスクロール位置を復元する (preservingSelection=true の場合のみ)。
-            // 文字数はラウンドトリップで保たれる想定だが念のため clamp する。
-            if preservingSelection {
-                let newLength = textStorage.length
-                let clamped: (NSRange) -> NSRange = { sel in
-                    let loc = min(sel.location, newLength)
-                    let len = min(sel.length, newLength - loc)
-                    return NSRange(location: loc, length: len)
-                }
-                if let savedSel1 {
-                    textView.setSelectedRange(clamped(savedSel1))
-                }
-                if let savedVisible1 {
-                    textView.scrollToVisible(savedVisible1)
-                }
-                if let textView2, let savedSel2, let savedVisible2 {
-                    textView2.setSelectedRange(clamped(savedSel2))
-                    textView2.scrollToVisible(savedVisible2)
-                }
-            }
+        // リスト属性を含む段落範囲だけをラウンドトリップ修復する。
+        // 以前は文書全体を RTFD 化→再パースしていたため、図の多い RTFD では
+        // ロード時に全画像を再エンコード／再デコードしてビーチボールになっていた。
+        // リスト段落（通常はテキストのみ）だけに限定すれば、リスト外の画像は
+        // 直列化対象に入らず、再エンコードも再構築も発生しない。
+        let listRanges = contiguousListParagraphRanges(in: textStorage)
+        // 後ろから処理（前方範囲の位置がずれないように）
+        for range in listRanges.sorted(by: { $0.location > $1.location }) {
+            fixTextListRenderingInPastedRange(range, in: textStorage, docType: docType,
+                                              restoreSelection: preservingSelection)
         }
         // scrollView2 は同じ textStorage を共有しているため、
         // textStorage への修正は自動的に反映される（追加の処理不要）
+    }
+
+    /// 文書内で NSTextList を持つ段落の「連続した範囲」を列挙する。
+    /// 隣接するリスト段落はまとめて 1 範囲にし、間に挟まる非リスト段落で区切る。
+    private func contiguousListParagraphRanges(in textStorage: NSTextStorage) -> [NSRange] {
+        let ns = textStorage.string as NSString
+        let fullLength = ns.length
+        guard fullLength > 0 else { return [] }
+
+        var ranges: [NSRange] = []
+        var runStart = -1
+        var pos = 0
+        while pos < fullLength {
+            let paraRange = ns.paragraphRange(for: NSRange(location: pos, length: 0))
+            // 空段落で無限ループしないよう前進量を確保
+            let advance = max(paraRange.length, 1)
+
+            var isList = false
+            if paraRange.length > 0,
+               let style = textStorage.attribute(.paragraphStyle, at: paraRange.location, effectiveRange: nil) as? NSParagraphStyle {
+                isList = !style.textLists.isEmpty
+            }
+
+            if isList {
+                if runStart < 0 { runStart = paraRange.location }
+            } else if runStart >= 0 {
+                ranges.append(NSRange(location: runStart, length: paraRange.location - runStart))
+                runStart = -1
+            }
+
+            pos = paraRange.location + advance
+        }
+        if runStart >= 0 {
+            ranges.append(NSRange(location: runStart, length: fullLength - runStart))
+        }
+        return ranges
+    }
+
+    /// ペーストした範囲（段落単位に拡張）だけを RTF/RTFD ラウンドトリップして
+    /// NSTextList 描画を修復する。文書全体を再エンコードしないため、
+    /// - 図の多い RTFD でのビーチボール（全画像の再エンコード）を回避し、
+    /// - 範囲外の既存画像はそもそも直列化対象に入らないのでサイズが壊れない。
+    ///
+    /// 範囲内の画像サイズは「出現順」で退避→復元する。全文ファイル名照合
+    /// (applyAttachmentBoundsMetadata) のような取り違えが起きないため、
+    /// 貼り付けた画像自身の縦横比も保たれる。
+    private func fixTextListRenderingInPastedRange(_ rawRange: NSRange, in textStorage: NSTextStorage, docType: NSAttributedString.DocumentType, restoreSelection: Bool = true) {
+        guard let textView = scrollView1?.documentView as? NSTextView else { return }
+
+        let nsString = textStorage.string as NSString
+        let docLength = nsString.length
+        guard docLength > 0 else { return }
+
+        // 範囲を clamp して段落境界へ拡張
+        let loc = min(max(rawRange.location, 0), docLength)
+        let len = min(rawRange.length, docLength - loc)
+        let targetRange = nsString.paragraphRange(for: NSRange(location: loc, length: len))
+        guard targetRange.length > 0 else { return }
+
+        // 対象範囲にリスト属性が無ければ何もしない（非リストのペーストは即時 return）
+        var hasTextLists = false
+        textStorage.enumerateAttribute(.paragraphStyle, in: targetRange, options: [.longestEffectiveRangeNotRequired]) { value, _, stop in
+            if let style = value as? NSParagraphStyle, !style.textLists.isEmpty {
+                hasTextLists = true
+                stop.pointee = true
+            }
+        }
+        guard hasTextLists else { return }
+
+        // 範囲内の画像表示サイズを「出現順」で退避（ラウンドトリップで失われるため）
+        var savedSizes: [NSSize] = []
+        textStorage.enumerateAttribute(.attachment, in: targetRange, options: []) { value, _, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            savedSizes.append(Self.attachmentDisplaySize(attachment))
+        }
+
+        // 範囲内のアンカー属性を相対オフセットで退避
+        var savedAnchors: [(offset: Int, length: Int, uuid: String)] = []
+        textStorage.enumerateAttribute(.anchor, in: targetRange, options: []) { value, attrRange, _ in
+            if let uuid = value as? String {
+                savedAnchors.append((attrRange.location - targetRange.location, attrRange.length, uuid))
+            }
+        }
+
+        // 選択範囲・スクロール位置を退避（ラウンドトリップで caret が末尾に飛ぶ）。
+        // 初回ロード経路 (restoreSelection=false) では余分な setSelectedRange を
+        // 発火させると selection 通知が遅延 dispatch され書類クローズ時のクラッシュを
+        // 誘発するため、退避・復元自体を行わない。
+        let textView2 = restoreSelection ? scrollView2?.documentView as? NSTextView : nil
+        let savedSel1 = restoreSelection ? textView.selectedRange() : nil
+        let savedSel2 = textView2?.selectedRange()
+        let savedVisible1 = restoreSelection ? textView.visibleRect : nil
+        let savedVisible2 = textView2?.visibleRect
+
+        // 対象範囲のみをラウンドトリップ
+        do {
+            if docType == .rtfd {
+                let data = try textStorage.data(from: targetRange, documentAttributes: [
+                    .documentType: NSAttributedString.DocumentType.rtfd
+                ])
+                textView.replaceCharacters(in: targetRange, withRTFD: data)
+            } else {
+                let data = try textStorage.data(from: targetRange, documentAttributes: [
+                    .documentType: NSAttributedString.DocumentType.rtf
+                ])
+                textView.replaceCharacters(in: targetRange, withRTF: data)
+            }
+        } catch {
+            #if DEBUG
+            Swift.print("fixTextListRenderingInPastedRange: round-trip failed: \(error)")
+            #endif
+            return
+        }
+
+        // ラウンドトリップ後の新しい範囲長 = 文書長の増減を範囲長へ反映
+        let newRangeLength = max(0, textStorage.length - (docLength - targetRange.length))
+        let newRange = NSRange(location: targetRange.location, length: newRangeLength)
+
+        // 範囲内の画像セルを ResizableImageAttachmentCell へ復元し、退避サイズを再適用
+        if !savedSizes.isEmpty {
+            restoreAttachmentSizesInOrder(savedSizes, in: newRange, textStorage: textStorage)
+        }
+
+        // アンカー属性を復元
+        if !savedAnchors.isEmpty {
+            textStorage.beginEditing()
+            for anchor in savedAnchors {
+                let r = NSRange(location: newRange.location + anchor.offset, length: anchor.length)
+                if r.location >= 0, r.location + r.length <= textStorage.length {
+                    textStorage.addAttribute(.anchor, value: anchor.uuid, range: r)
+                }
+            }
+            textStorage.endEditing()
+        }
+
+        // 選択範囲・スクロール位置を復元（clamp）。restoreSelection=false の
+        // ロード経路では何もしない（上記理由によるクラッシュ回避）。
+        if restoreSelection {
+            let finalLength = textStorage.length
+            let clamp: (NSRange) -> NSRange = { sel in
+                let l = min(sel.location, finalLength)
+                return NSRange(location: l, length: min(sel.length, finalLength - l))
+            }
+            if let savedSel1 {
+                textView.setSelectedRange(clamp(savedSel1))
+            }
+            if let savedVisible1 {
+                textView.scrollToVisible(savedVisible1)
+            }
+            if let textView2, let savedSel2, let savedVisible2 {
+                textView2.setSelectedRange(clamp(savedSel2))
+                textView2.scrollToVisible(savedVisible2)
+            }
+        }
+    }
+
+    /// 添付の現在の表示サイズを求める（bounds 優先 → セル cellSize → 画像本来サイズ）。
+    private static func attachmentDisplaySize(_ attachment: NSTextAttachment) -> NSSize {
+        if attachment.bounds.size.width > 0 && attachment.bounds.size.height > 0 {
+            return attachment.bounds.size
+        }
+        if let cell = attachment.attachmentCell as? NSTextAttachmentCell {
+            let size = cell.cellSize
+            if size.width > 0 && size.height > 0 {
+                return size
+            }
+        }
+        if let image = attachment.image, image.size.width > 0 && image.size.height > 0 {
+            return image.size
+        }
+        if let fileWrapper = attachment.fileWrapper, fileWrapper.isRegularFile,
+           let data = fileWrapper.regularFileContents, let image = NSImage(data: data),
+           image.size.width > 0 && image.size.height > 0 {
+            return image.size
+        }
+        return .zero
+    }
+
+    /// 範囲内の画像添付を出現順に走査し、退避サイズ（savedSizes[i]）を i 番目に再適用する。
+    /// ラウンドトリップ後は既定の NSTextAttachmentCell（灰色枠）になるため、
+    /// ResizableImageAttachmentCell へ差し替えてサイズと縦書き対応も同時に復元する。
+    private func restoreAttachmentSizesInOrder(_ savedSizes: [NSSize], in range: NSRange, textStorage: NSTextStorage) {
+        var targets: [(range: NSRange, size: NSSize)] = []
+        var index = 0
+        let safeRange = NSRange(location: range.location,
+                                length: min(range.length, textStorage.length - range.location))
+        textStorage.enumerateAttribute(.attachment, in: safeRange, options: []) { value, attrRange, _ in
+            guard value is NSTextAttachment else { return }
+            if index < savedSizes.count {
+                let size = savedSizes[index]
+                if size.width > 0 && size.height > 0 {
+                    targets.append((attrRange, size))
+                }
+            }
+            index += 1
+        }
+
+        guard !targets.isEmpty else { return }
+
+        // 後ろから差し替え（位置ずれ防止）
+        let sorted = targets.sorted { $0.range.location > $1.range.location }
+        textStorage.beginEditing()
+        for target in sorted {
+            let attrs = textStorage.attributes(at: target.range.location, effectiveRange: nil)
+            guard let attachment = attrs[.attachment] as? NSTextAttachment else { continue }
+
+            // 画像を取得（既存セル → image → fileWrapper の順）
+            var image: NSImage? = (attachment.attachmentCell as? NSTextAttachmentCell)?.image ?? attachment.image
+            if image == nil, let fw = attachment.fileWrapper, fw.isRegularFile,
+               let data = fw.regularFileContents {
+                image = NSImage(data: data)
+            }
+            guard let img = image else { continue }
+
+            let newAttachment = NSTextAttachment()
+            newAttachment.fileWrapper = attachment.fileWrapper
+            newAttachment.bounds = CGRect(origin: .zero, size: target.size)
+            newAttachment.attachmentCell = ResizableImageAttachmentCell(image: img, displaySize: target.size)
+
+            var newAttrs = attrs
+            newAttrs[.attachment] = newAttachment
+            let attachmentString = NSAttributedString(string: "\u{FFFC}", attributes: newAttrs)
+            textStorage.replaceCharacters(in: target.range, with: attachmentString)
+        }
+        textStorage.endEditing()
     }
 
     /// 行番号ビューをセットアップ

@@ -370,21 +370,28 @@ extension Document {
     // MARK: - Attachment Bounds Metadata
 
     /// 画像attachmentのbounds情報を収集
+    /// 各エントリには文書内の全添付における「出現順インデックス」(order) を付与する。
+    /// 復元時はこの order を主キーに照合するため、ファイル名の採番ズレに依存しない。
     func collectAttachmentBoundsMetadata() -> [AttachmentBoundsInfo] {
         var boundsInfoList: [AttachmentBoundsInfo] = []
+        var attachmentIndex = 0
 
         textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
             guard let attachment = value as? NSTextAttachment else { return }
+            // 出現順インデックスは全添付を通し番号で数える（bounds 未設定でも消費する）。
+            let order = attachmentIndex
+            attachmentIndex += 1
 
             // boundsが設定されている場合のみ保存
             if attachment.bounds.size.width > 0 && attachment.bounds.size.height > 0 {
-                // ファイル名を取得
+                // ファイル名を取得（旧フォーマット互換のフォールバック用に保持）
                 let filename = attachment.fileWrapper?.preferredFilename ?? "unknown_\(range.location)"
                 let info = AttachmentBoundsInfo(
                     location: range.location,
                     filename: filename,
                     width: attachment.bounds.size.width,
-                    height: attachment.bounds.size.height
+                    height: attachment.bounds.size.height,
+                    order: order
                 )
                 boundsInfoList.append(info)
             }
@@ -452,28 +459,50 @@ extension Document {
     func applyAttachmentBoundsMetadata(_ boundsInfoList: [AttachmentBoundsInfo]) {
         // attachmentを置き換えてboundsを適用する
         // 単にboundsを設定するだけでは表示に反映されないため、attachmentごと置き換える
+        guard !boundsInfoList.isEmpty else { return }
 
         var replacements: [(range: NSRange, attachment: NSTextAttachment, bounds: CGRect)] = []
 
-        // まずファイル名で照合してリストを作成
-        textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment,
-                  let filename = attachment.fileWrapper?.preferredFilename else { return }
+        // 主経路: 出現順 (order) による照合。ファイル名はシリアライズで採番し直される
+        // ため identity として不安定だが、出現順は不変量なので取り違えが起きない。
+        var orderToInfo: [Int: AttachmentBoundsInfo] = [:]
+        for info in boundsInfoList where info.order != nil {
+            orderToInfo[info.order!] = info
+        }
 
-            // boundsInfoListから対応する情報を検索
-            if let info = boundsInfoList.first(where: { $0.filename == filename }) {
+        var attachmentIndex = 0
+        textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            let order = attachmentIndex
+            attachmentIndex += 1
+            if let info = orderToInfo[order] {
                 let newBounds = CGRect(x: 0, y: 0, width: info.width, height: info.height)
                 replacements.append((range: range, attachment: attachment, bounds: newBounds))
             }
         }
 
-        // 位置でも検索（ファイル名がない場合のフォールバック）
-        for info in boundsInfoList {
-            if info.location < textStorage.length {
-                let attrs = textStorage.attributes(at: UInt(info.location), effectiveRange: nil) as? [NSAttributedString.Key: Any] ?? [:]
-                if let attachment = attrs[NSAttributedString.Key.attachment] as? NSTextAttachment {
-                    // すでにリストに含まれているかチェック
-                    if !replacements.contains(where: { $0.range.location == info.location }) {
+        // フォールバック: 旧フォーマット (order 無し) のエントリのみ、ファイル名＋位置で照合。
+        // ファイル名照合は使用済みエントリを消費して「単射」にし、複数の添付が同じ
+        // サイズへ割り当たる取り違えを防ぐ。
+        var legacyInfos = boundsInfoList.filter { $0.order == nil }
+        if !legacyInfos.isEmpty {
+            // ファイル名照合（前から消費）
+            textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
+                guard let attachment = value as? NSTextAttachment,
+                      !replacements.contains(where: { $0.range.location == range.location }),
+                      let filename = attachment.fileWrapper?.preferredFilename else { return }
+                if let i = legacyInfos.firstIndex(where: { $0.filename == filename }) {
+                    let info = legacyInfos.remove(at: i)
+                    let newBounds = CGRect(x: 0, y: 0, width: info.width, height: info.height)
+                    replacements.append((range: range, attachment: attachment, bounds: newBounds))
+                }
+            }
+            // 残りは位置照合（ファイル名が取れない場合のフォールバック）
+            for info in legacyInfos {
+                if info.location < textStorage.length,
+                   !replacements.contains(where: { $0.range.location == info.location }) {
+                    let attrs = textStorage.attributes(at: UInt(info.location), effectiveRange: nil) as? [NSAttributedString.Key: Any] ?? [:]
+                    if let attachment = attrs[NSAttributedString.Key.attachment] as? NSTextAttachment {
                         let newBounds = CGRect(x: 0, y: 0, width: info.width, height: info.height)
                         replacements.append((range: NSRange(location: info.location, length: 1), attachment: attachment, bounds: newBounds))
                     }
@@ -491,10 +520,22 @@ extension Document {
             newAttachment.fileWrapper = replacement.attachment.fileWrapper
             newAttachment.bounds = replacement.bounds
 
-            // 画像を取得してカスタムセルを設定（縦書き対応）
-            if let fileWrapper = replacement.attachment.fileWrapper, fileWrapper.isRegularFile,
-               let data = fileWrapper.regularFileContents,
-               let image = NSImage(data: data) {
+            // 画像を取得してカスタムセルを設定（縦書き対応）。
+            // 既存セル/添付が保持するデコード済み NSImage を優先的に再利用し、
+            // fileWrapper からの再デコード（全画像分で重く、ロード時のビーチボール
+            // 要因）を避ける。再利用できない場合のみ fileWrapper から復元する。
+            let reusedImage = (replacement.attachment.attachmentCell as? NSTextAttachmentCell)?.image
+                ?? replacement.attachment.image
+            let image: NSImage?
+            if let reusedImage {
+                image = reusedImage
+            } else if let fileWrapper = replacement.attachment.fileWrapper, fileWrapper.isRegularFile,
+                      let data = fileWrapper.regularFileContents {
+                image = NSImage(data: data)
+            } else {
+                image = nil
+            }
+            if let image {
                 let cell = ResizableImageAttachmentCell(image: image, displaySize: replacement.bounds.size)
                 newAttachment.attachmentCell = cell
             }
