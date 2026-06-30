@@ -3158,6 +3158,16 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
             lastContainerCharRanges[lmKey] = newRanges
 
+            // 行番号は MultiplePageView が glyph レイアウトに基づいてページ余白に描画する。
+            // フォントの大きく/小さく等で行送りが変わると、ページ数が同じでも各行の
+            // 位置がずれるため行番号と本文がずれる。setNumberOfPages はページ数が
+            // 変化しないと needsDisplay を立てないので、行番号表示中はレイアウト完了の
+            // たびに明示的に再描画してずれを解消する（横書き・縦書き共通）。
+            if lineNumberMode != .none,
+               let pagesView = (target == .scrollView1 ? pagesView1 : pagesView2) {
+                pagesView.needsDisplay = true
+            }
+
             // 全テキストビューのフレームとレイアウト方向の更新はレイアウトパス外で行う。
             // setLayoutOrientation はコンテナのレイアウトを無効化するため、
             // デリゲート内で同期的に呼ぶと fill-holes の再入ループを誘発する。
