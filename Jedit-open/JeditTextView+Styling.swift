@@ -327,6 +327,21 @@ extension JeditTextView {
     override func didChangeText() {
         super.didChangeText()
 
+        // 安全網: autosavesInPlace の無題書類を初めて Save As した直後など、AppKit の
+        // 「テキスト編集 → 書類の変更カウント増加」ブリッジが切れ、以降の入力が dirty に
+        // 反映されないことがある（保存後に入力した内容が autosave / close で書き戻されず
+        // 失われる）。次の runloop で、通常の変更カウント反映が走った後でもまだ未編集の
+        // ままなら、明示的に changeDone を立てて編集を保護する。通常ブリッジが機能して
+        // いる場合は既に edited になっているため、ここでは二重計上しない。
+        // 対象は保存済み書類 (fileURL != nil) のみ。無題ドラフトはブリッジが機能している。
+        if let document = self.window?.windowController?.document as? NSDocument,
+           document.fileURL != nil, !document.isDocumentEdited {
+            DispatchQueue.main.async { [weak document] in
+                guard let document = document, !document.isDocumentEdited else { return }
+                document.updateChangeCount(.changeDone)
+            }
+        }
+
         guard isPlainText, let textStorage = textStorage, textStorage.length > 0 else {
             return
         }

@@ -370,17 +370,21 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     private func updateTextColorForAppearance() {
         let isPlainText = textDocument?.documentType == .plain
+        let presetColors = textDocument?.presetData?.fontAndColors.colors
 
-        // プレーンテキストの場合のみ文字色を変更
+        // プレーンテキストの場合のみ文字色を変更。
+        // ユーザーがカスタム文字色を指定している場合はそれを尊重し、未指定（システム動的色）
+        // の場合のみダーク/ライト切替に追従して .textColor を再適用する。
         if isPlainText, let textStorage = textDocument?.textStorage {
             let fullRange = NSRange(location: 0, length: textStorage.length)
             if fullRange.length > 0 {
-                textStorage.addAttribute(.foregroundColor, value: NSColor.textColor, range: fullRange)
+                let charColor = presetColors?.character.nsColor ?? .textColor
+                textStorage.addAttribute(.foregroundColor, value: charColor, range: fullRange)
             }
         }
 
         // リッチテキストでDynamic Colors（システムカラー）を使用している場合は再適用
-        if !isPlainText, let colors = textDocument?.presetData?.fontAndColors.colors {
+        if !isPlainText, let colors = presetColors {
             // 背景色または文字色がDynamicカラーの場合は色を再適用
             if colors.background.isDynamic || colors.character.isDynamic {
                 applyColorsToTextViews(colors)
@@ -388,30 +392,30 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
         }
 
-        // 背景色を更新（プレーンテキストはシステムカラー、リッチテキストは白固定）
+        // 背景色を更新する。
+        // presetData にカスタム背景色（例: 空色）がある場合は setupContinuousMode と同じく
+        // それを尊重する。無い場合のみシステム色（プレーン）/白（リッチ）にフォールバックする。
+        // （以前は presetData を無視してプレーンは .textBackgroundColor、リッチは .white で
+        //  上書きしていたため、カスタム背景色が保存やアピアランス変更のたびに失われていた）
+        let bgColor = presetColors?.background.nsColor ?? (isPlainText ? NSColor.textBackgroundColor : NSColor.white)
+        let fgColor = presetColors?.character.nsColor ?? NSColor.textColor
         switch displayMode {
         case .continuous:
             if let scrollView = scrollView1,
                let textView = scrollView.documentView as? NSTextView {
+                textView.backgroundColor = bgColor
+                scrollView.backgroundColor = bgColor
                 if isPlainText {
-                    textView.backgroundColor = .textBackgroundColor
-                    textView.textColor = .textColor
-                    scrollView.backgroundColor = .textBackgroundColor
-                } else {
-                    textView.backgroundColor = .white
-                    scrollView.backgroundColor = .white
+                    textView.textColor = fgColor
                 }
             }
             if let scrollView = scrollView2,
                !scrollView.isHidden,
                let textView = scrollView.documentView as? NSTextView {
+                textView.backgroundColor = bgColor
+                scrollView.backgroundColor = bgColor
                 if isPlainText {
-                    textView.backgroundColor = .textBackgroundColor
-                    textView.textColor = .textColor
-                    scrollView.backgroundColor = .textBackgroundColor
-                } else {
-                    textView.backgroundColor = .white
-                    scrollView.backgroundColor = .white
+                    textView.textColor = fgColor
                 }
             }
         case .page:

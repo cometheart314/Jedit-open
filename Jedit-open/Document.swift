@@ -797,8 +797,20 @@ class Document: NSDocument {
         var formatChanged = false
 
         if let formatTag = savePanelFormatTag, saveOperation == .saveAsOperation {
-            formatChanged = true
             applyFormatTagForSave(formatTag)
+            // savePanelFormatTag は prepareSavePanel で毎回（ユーザーがフォーマットを
+            // 変更していなくても）現在のフォーマットでセットされるため、Save As のたびに
+            // 非nilになる。無条件に formatChanged=true にすると、フォーマット未変更でも
+            // 保存成功後に documentTypeDidChange 通知が飛び、updateTextColorForAppearance が
+            // 背景色を上書き（空色→白）し、さらに textStorage を保存完了ハンドラ内で
+            // 書き換える副作用が出る（プレーン書類の背景色消失・終了時のデータ損失）。
+            // 実際に書類のフォーマット状態が変化した場合のみ true にする。
+            formatChanged = self.documentType != originalDocumentType
+                || self.isMarkdownDocument != originalIsMarkdownDocument
+                || self.documentEncoding != originalEncoding
+                || self.lineEnding != originalLineEnding
+                || self.hasBOM != originalHasBOM
+                || self.fileType != originalFileType
         }
 
         // ユーザーが明示的に保存する場合、super.save() を呼ぶ前に untitledDocumentName を
