@@ -147,6 +147,25 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     // スクロール位置復元用（レイアウト完了待ち）
     private var pendingScrollPosition: NSPoint?
 
+    /// 初期オープン時に縦書きページモードのスクロール位置を復元中かどうか。
+    /// 縦書きページモードはレイアウト後に scrollToFirstPageForVerticalLayout() で
+    /// 先頭ページ（右端）へ自動スクロールするが、これが復元位置を上書きしてしまう。
+    /// 復元中はこの自動スクロールを1回だけスキップさせるためのフラグ。
+    private var isRestoringInitialScrollPosition = false
+
+    /// スクロール位置のピクセル単位復元は documentView 全体のレイアウト（＝全体の高さ確定）を
+    /// 必要とし、大きなファイルではメインスレッドが数秒ブロックされて画面が真っ白になる。
+    /// この文字数以上のファイルでは、ピクセル位置の復元をやめてカーソル（選択範囲）位置の
+    /// 復元 + scrollRangeToVisible に切り替える。scrollRangeToVisible はカーソル周辺のみを
+    /// 段階的にレイアウトすればよく、全体の高さ確定が不要なため白画面を回避できる。
+    private static let largeFileScrollRestoreThreshold = 200_000
+
+    /// 大きなファイル（上記しきい値以上）ではピクセル位置ではなくカーソル位置を復元する
+    private var shouldRestoreCursorInsteadOfScroll: Bool {
+        let length = textDocument?.textStorage.length ?? 0
+        return length >= Self.largeFileScrollRestoreThreshold
+    }
+
     // ページ設定（document.printInfo から取得）
     // Note: NSPrintInfo.paperSize は orientation に応じて既に調整されている
     // （landscape の場合は width > height となっている）
@@ -695,6 +714,25 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
         }
 
+        // スクロール位置復元のためのプリレイアウト（白画面対策）
+        // 小さめのファイルはピクセル単位でスクロール位置を正確に復元する。そのためには
+        // documentView 全体のレイアウト（＝高さ確定, allowsNonContiguousLayout=true では
+        // 高さが推定値のため）が必要になる。これを下の非同期ブロック（＝ウィンドウ可視化後）で
+        // 行うと glyphRange(for:) がメインスレッドをブロックし画面が真っ白になるため、
+        // ウィンドウが前面に出る前に同期実行される applyPresetData のここで先に済ませておく。
+        // 大きなファイルはそもそもピクセル復元を行わない（カーソル位置復元に切り替える。
+        // shouldRestoreCursorInsteadOfScroll 参照）ためプリレイアウト不要。
+        // 保存位置が先頭付近（scrollY ≈ 0）でも不要なのでスキップする。
+        if displayMode == .continuous,
+           !shouldRestoreCursorInsteadOfScroll,
+           let scrollY = viewData.scrollPositionY, scrollY > 1.0,
+           let textView = scrollView1?.documentView as? NSTextView,
+           let layoutManager = textView.layoutManager,
+           let textContainer = textView.textContainer,
+           (textView.textStorage?.length ?? 0) > 0 {
+            _ = layoutManager.glyphRange(for: textContainer)
+        }
+
         // スケールと選択範囲の復元（レイアウト完了後に実行）
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -712,6 +750,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         let viewData = presetData.view
 
         // 選択範囲を先に復元（スクロール位置より先に行う）
+        var restoredSelectedRange: NSRange?
         if let location = viewData.selectedRangeLocation,
            let length = viewData.selectedRangeLength,
            let textStorage = textDocument?.textStorage {
@@ -721,6 +760,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             let safeLocation = min(location, textLength)
             let safeLength = min(length, textLength - safeLocation)
             let selectedRange = NSRange(location: safeLocation, length: safeLength)
+            restoredSelectedRange = selectedRange
 
             // Continuousモードの場合
             if displayMode == .continuous,
@@ -734,6 +774,25 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
         }
 
+        // 大きなファイル（連続モードのみ）: ピクセル位置の復元は documentView 全体の
+        // レイアウト（＝高さ確定）を要し、メインスレッドが数秒ブロックされて画面が真っ白に
+        // なる。そこで連続モードの大きなファイルに限り、ピクセル位置の復元はやめ、復元した
+        // カーソル（選択範囲）位置を scrollRangeToVisible で表示する。scrollRangeToVisible は
+        // カーソル周辺のみを段階的にレイアウトすればよく、全体の高さ確定が不要なため白画面が
+        // 出ない。
+        // 一方ページモードは独自の動的ページレイアウト経路を持ち、レイアウト完了時に
+        // pendingScrollPosition を適用する仕組み（didCompleteLayoutFor）があるため、
+        // ファイルサイズに関わらず従来のピクセル位置復元をそのまま使う。
+        if displayMode == .continuous, shouldRestoreCursorInsteadOfScroll {
+            let target = restoredSelectedRange ?? NSRange(location: 0, length: 0)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self,
+                      let textView = self.scrollView1?.documentView as? NSTextView else { return }
+                textView.scrollRangeToVisible(target)
+            }
+            return
+        }
+
         // スクロール位置を復元
         // allowsNonContiguousLayout が有効な場合、documentView のサイズは推定値であり、
         // スクロール先のコンテンツがレイアウトされていないと真っ白になる。
@@ -742,6 +801,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         if let scrollPositionX = viewData.scrollPositionX,
            let scrollPositionY = viewData.scrollPositionY {
             pendingScrollPosition = NSPoint(x: scrollPositionX, y: scrollPositionY)
+
+            // 縦書きページモードは、レイアウト後に scrollToFirstPageForVerticalLayout() が
+            // 先頭ページ（右端）へ自動スクロールして復元位置を上書きしてしまうため、
+            // 復元位置がある場合はその自動スクロールを1回スキップさせる。
+            if displayMode == .page && isVerticalLayout {
+                isRestoringInitialScrollPosition = true
+            }
 
             // Continuousモード: 全テキストのレイアウトを完了させ、
             // documentView (NSTextView) のサイズを正確に更新する。
@@ -753,9 +819,15 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                let textContainer = textView.textContainer {
                 let textLength = textView.textStorage?.length ?? 0
                 if textLength > 0 {
-                    let fullRange = NSRange(location: 0, length: textLength)
-                    layoutManager.ensureLayout(forCharacterRange: fullRange)
-                    // allowsNonContiguousLayout=true だと ensureLayout 後も
+                    // glyphRange(for:) は container 全体のグリフ生成とレイアウトを強制し、
+                    // documentView の高さを確定させる。allowsNonContiguousLayout=true では
+                    // ensureLayout(forCharacterRange:) だけではレイアウトに「穴」が残り
+                    // 高さが確定しないため、行番号ビューが updateSizeAsync で行っているのと
+                    // 同じ全体レイアウト強制を行う。これがないと、行番号オフの大きなファイルで
+                    // documentView が推定高さのままとなり、scroll(to:) がクランプされて
+                    // 前回のスクロール位置が復元されない。
+                    _ = layoutManager.glyphRange(for: textContainer)
+                    // allowsNonContiguousLayout=true だと 上記後も
                     // NSTextView の frame が自動更新されないため、
                     // usedRect から正確なサイズを取得して手動で更新する
                     let usedRect = layoutManager.usedRect(for: textContainer)
@@ -767,9 +839,19 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 }
             }
 
-            // ensureLayout によるスクロールリセットが完了した後にスクロール位置を適用
-            DispatchQueue.main.async { [weak self] in
-                self?.applyPendingScrollPosition()
+            // 連続モードのみ、ここでスクロール位置を適用する（上のプリレイアウト／
+            // glyphRange で高さが確定済みなのでクランプされない）。
+            // ページモードはここで即時適用してはいけない。この時点ではページ構築が
+            // まだ始まっておらず（ページのレイアウトは restore より後の +0.05 で開始）、
+            // documentView が本来より短いため末尾位置が中程にクランプされ、さらに
+            // applyPendingScrollPosition が pendingScrollPosition を nil にクリアして
+            // しまい、全ページ確定後のレイアウトデリゲート側で復元できなくなる。
+            // ページモードは pendingScrollPosition を設定するだけにして、全ページ確定時の
+            // didCompleteLayoutFor（totalLayoutedChars >= textLength）で適用させる。
+            if displayMode == .continuous {
+                DispatchQueue.main.async { [weak self] in
+                    self?.applyPendingScrollPosition()
+                }
             }
         }
     }
@@ -2230,6 +2312,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     /// 縦書き時に1ページ目（右端）にスクロール
     private func scrollToFirstPageForVerticalLayout() {
+        // 初期オープンでスクロール位置を復元する場合は、先頭ページへの自動スクロールで
+        // 復元位置を上書きしないよう1回だけスキップする。復元は全ページ確定後の
+        // レイアウトデリゲート（applyPendingScrollPosition）が行う。
+        if isRestoringInitialScrollPosition {
+            isRestoringInitialScrollPosition = false
+            return
+        }
         if let scrollView = scrollView1, let pagesView = pagesView1 {
             let maxX = max(0, pagesView.frame.width - scrollView.contentView.bounds.width)
             scrollView.contentView.scroll(to: NSPoint(x: maxX, y: 0))
@@ -2890,6 +2979,23 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
         // スクロール位置を保存
         if let scrollView = scrollView1 {
+            // allowsNonContiguousLayout=true では、行番号オフだと保存時点でドキュメント
+            // 全体がレイアウトされておらず、bounds.origin.y が推定座標系の値になる。
+            // 復元側は glyphRange(for:) で全体レイアウトを強制した実座標系でスクロールする
+            // ため、保存側でも全体レイアウトを強制して実座標系で保存し、両者の座標系を
+            // 一致させる。行番号オンでは既に全体レイアウト済みのためコストはほぼ無い。
+            // これを行わないと、復元時にスクロール位置が近い位置ではあるがずれる。
+            // ただし大きなファイルはピクセル位置ではなくカーソル位置を復元するため
+            // （shouldRestoreCursorInsteadOfScroll 参照）、ここでの全体レイアウトは不要。
+            // 大きなファイルで実行すると閉じる際に数秒ハングするので必ずスキップする。
+            if displayMode == .continuous,
+               !shouldRestoreCursorInsteadOfScroll,
+               let textView = scrollView.documentView as? NSTextView,
+               let layoutManager = textView.layoutManager,
+               let textContainer = textView.textContainer,
+               (textView.textStorage?.length ?? 0) > 0 {
+                _ = layoutManager.glyphRange(for: textContainer)
+            }
             let scrollPosition = scrollView.contentView.bounds.origin
             document.presetData?.view.scrollPositionX = scrollPosition.x
             document.presetData?.view.scrollPositionY = scrollPosition.y
@@ -3178,8 +3284,14 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // 余分なページの削除は遅延チェック（checkForLayoutIssues）でのみ行う
             // レイアウト中にremoveExcessPagesを呼ぶと同期ずれが発生する
 
-            // ペンディング中のスクロール位置があれば適用
-            if pendingScrollPosition != nil && target == .scrollView1 {
+            // ペンディング中のスクロール位置を適用（全ページ確定後のみ）
+            // ページモードは動的にページを追加していくため、レイアウト完了のたびに適用すると
+            // まだ全ページが構築されておらず documentView が本来より短い。その状態で末尾付近の
+            // スクロール位置を適用すると中程にクランプされ、その後 applyPendingScrollPosition が
+            // pendingScrollPosition を nil にクリアするため、以降のページ追加で再適用されず
+            // 中程で止まってしまう。全テキストがレイアウトされ最終ページ数・高さが確定した
+            // （totalLayoutedChars >= textLength）タイミングでのみ適用する。
+            if pendingScrollPosition != nil && target == .scrollView1 && totalLayoutedChars >= textLength {
                 DispatchQueue.main.async { [weak self] in
                     self?.applyPendingScrollPosition()
                 }
