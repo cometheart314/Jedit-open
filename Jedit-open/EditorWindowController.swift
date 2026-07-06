@@ -153,19 +153,6 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     /// 復元中はこの自動スクロールを1回だけスキップさせるためのフラグ。
     private var isRestoringInitialScrollPosition = false
 
-    /// スクロール位置のピクセル単位復元は documentView 全体のレイアウト（＝全体の高さ確定）を
-    /// 必要とし、大きなファイルではメインスレッドが数秒ブロックされて画面が真っ白になる。
-    /// この文字数以上のファイルでは、ピクセル位置の復元をやめてカーソル（選択範囲）位置の
-    /// 復元 + scrollRangeToVisible に切り替える。scrollRangeToVisible はカーソル周辺のみを
-    /// 段階的にレイアウトすればよく、全体の高さ確定が不要なため白画面を回避できる。
-    private static let largeFileScrollRestoreThreshold = 200_000
-
-    /// 大きなファイル（上記しきい値以上）ではピクセル位置ではなくカーソル位置を復元する
-    private var shouldRestoreCursorInsteadOfScroll: Bool {
-        let length = textDocument?.textStorage.length ?? 0
-        return length >= Self.largeFileScrollRestoreThreshold
-    }
-
     // ページ設定（document.printInfo から取得）
     // Note: NSPrintInfo.paperSize は orientation に応じて既に調整されている
     // （landscape の場合は width > height となっている）
@@ -714,25 +701,6 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
         }
 
-        // スクロール位置復元のためのプリレイアウト（白画面対策）
-        // 小さめのファイルはピクセル単位でスクロール位置を正確に復元する。そのためには
-        // documentView 全体のレイアウト（＝高さ確定, allowsNonContiguousLayout=true では
-        // 高さが推定値のため）が必要になる。これを下の非同期ブロック（＝ウィンドウ可視化後）で
-        // 行うと glyphRange(for:) がメインスレッドをブロックし画面が真っ白になるため、
-        // ウィンドウが前面に出る前に同期実行される applyPresetData のここで先に済ませておく。
-        // 大きなファイルはそもそもピクセル復元を行わない（カーソル位置復元に切り替える。
-        // shouldRestoreCursorInsteadOfScroll 参照）ためプリレイアウト不要。
-        // 保存位置が先頭付近（scrollY ≈ 0）でも不要なのでスキップする。
-        if displayMode == .continuous,
-           !shouldRestoreCursorInsteadOfScroll,
-           let scrollY = viewData.scrollPositionY, scrollY > 1.0,
-           let textView = scrollView1?.documentView as? NSTextView,
-           let layoutManager = textView.layoutManager,
-           let textContainer = textView.textContainer,
-           (textView.textStorage?.length ?? 0) > 0 {
-            _ = layoutManager.glyphRange(for: textContainer)
-        }
-
         // スケールと選択範囲の復元（レイアウト完了後に実行）
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -774,16 +742,28 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
         }
 
-        // 大きなファイル（連続モードのみ）: ピクセル位置の復元は documentView 全体の
-        // レイアウト（＝高さ確定）を要し、メインスレッドが数秒ブロックされて画面が真っ白に
-        // なる。そこで連続モードの大きなファイルに限り、ピクセル位置の復元はやめ、復元した
-        // カーソル（選択範囲）位置を scrollRangeToVisible で表示する。scrollRangeToVisible は
-        // カーソル周辺のみを段階的にレイアウトすればよく、全体の高さ確定が不要なため白画面が
-        // 出ない。
+        // 連続モード（全サイズ）: ピクセル位置（scrollPositionY）の復元は使わず、復元した
+        // カーソル（選択範囲）位置を scrollRangeToVisible で可視化する。
+        //
+        // 経緯: 連続モードのピクセル復元は clipView.scroll(to: savedOrigin) で行うが、
+        // allowsNonContiguousLayout=true の下では
+        //   1) スクロール時点で documentView の高さが未確定（推定値）だと savedOrigin が
+        //      クランプされ、中央や文末付近など意図しない位置に着地する
+        //   2) スクロール先の可視グリフが生成/保持されておらず NSTextView が真っ白になる
+        //      （ウィンドウをリサイズすると再描画が走って直る症状）
+        // が起きる。全体レイアウトを強制して高さを確定させても、その後の非同期の隙間で
+        // attachment 読み込みや行番号ビューがレイアウトを invalidate すると再発する。
+        // 大きなファイルではさらに全体レイアウトがメインスレッドを数秒ブロックする。
+        //
+        // scrollRangeToVisible（override 済み）は super 内部で対象範囲だけをレイアウトし
+        // scrollToVisible を発火するため、可視領域のグリフ生成と再描画を伴い白画面にならず、
+        // 全体の高さ確定も不要。着地位置もユーザーが編集していたカーソル位置になり自然。
+        // よってサイズに関わらず連続モードはこの方式に統一する。
+        //
         // 一方ページモードは独自の動的ページレイアウト経路を持ち、レイアウト完了時に
         // pendingScrollPosition を適用する仕組み（didCompleteLayoutFor）があるため、
-        // ファイルサイズに関わらず従来のピクセル位置復元をそのまま使う。
-        if displayMode == .continuous, shouldRestoreCursorInsteadOfScroll {
+        // 従来のピクセル位置復元をそのまま使う（この分岐以降）。
+        if displayMode == .continuous {
             let target = restoredSelectedRange ?? NSRange(location: 0, length: 0)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self,
@@ -2977,25 +2957,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             document.presetData?.view.selectedRangeLength = selectedRange.length
         }
 
-        // スクロール位置を保存
+        // スクロール位置を保存（ページモードのピクセル位置復元用）。
+        // 連続モードはピクセル位置ではなくカーソル位置（selectedRange）で復元するため、
+        // ここで保存する scrollPositionX/Y は連続モードでは使用されない。
+        // かつては連続モードの保存側でも glyphRange(for:) を呼んで復元側と座標系を合わせて
+        // いたが、大きなファイルで閉じる際に数秒ハングする副作用があり、カーソル位置復元へ
+        // 統一したことで不要になったため削除した。
         if let scrollView = scrollView1 {
-            // allowsNonContiguousLayout=true では、行番号オフだと保存時点でドキュメント
-            // 全体がレイアウトされておらず、bounds.origin.y が推定座標系の値になる。
-            // 復元側は glyphRange(for:) で全体レイアウトを強制した実座標系でスクロールする
-            // ため、保存側でも全体レイアウトを強制して実座標系で保存し、両者の座標系を
-            // 一致させる。行番号オンでは既に全体レイアウト済みのためコストはほぼ無い。
-            // これを行わないと、復元時にスクロール位置が近い位置ではあるがずれる。
-            // ただし大きなファイルはピクセル位置ではなくカーソル位置を復元するため
-            // （shouldRestoreCursorInsteadOfScroll 参照）、ここでの全体レイアウトは不要。
-            // 大きなファイルで実行すると閉じる際に数秒ハングするので必ずスキップする。
-            if displayMode == .continuous,
-               !shouldRestoreCursorInsteadOfScroll,
-               let textView = scrollView.documentView as? NSTextView,
-               let layoutManager = textView.layoutManager,
-               let textContainer = textView.textContainer,
-               (textView.textStorage?.length ?? 0) > 0 {
-                _ = layoutManager.glyphRange(for: textContainer)
-            }
             let scrollPosition = scrollView.contentView.bounds.origin
             document.presetData?.view.scrollPositionX = scrollPosition.x
             document.presetData?.view.scrollPositionY = scrollPosition.y
