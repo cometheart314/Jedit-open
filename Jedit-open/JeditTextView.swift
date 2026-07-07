@@ -98,6 +98,41 @@ class JeditTextView: NSTextView {
         return (textStorage?.delegate as? FontFallbackRecoveryDelegate)?.smartLanguageSeparation
     }
 
+    // MARK: - Initialization
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        updateWritingToolsBehaviorForDocumentSize()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        updateWritingToolsBehaviorForDocumentSize()
+    }
+
+    /// この文字数を超える書類では Writing Tools を無効化する。
+    /// macOS の Writing Tools は選択が変わるたびにアフォーダンス (浮動ボタン) の表示
+    /// 位置を求めて firstRectForCharacterRange → usedRectForTextContainer を呼び、
+    /// 書類全体のレイアウトを同期的に強制する。大きな書類で「すべてを選択」や
+    /// ツールメニューの全文適用 (ソート・半角/全角変換など) を行うとメインスレッドが
+    /// 張り付き、ビーチボールでフリーズするため、大きな書類でのみ無効化する。
+    /// (.limited ではアフォーダンス計算は止まらないため .none にする必要がある。)
+    static let writingToolsDisableThreshold = 50_000
+
+    /// 書類サイズに応じて writingToolsBehavior を更新する。閾値超で .none、
+    /// 通常サイズでは .limited (パネル経由で Writing Tools を利用可)。
+    /// init と、選択変更のたび (setSelectedRanges) に呼ぶことで、編集で文字数が
+    /// 閾値をまたいでも追従する。
+    func updateWritingToolsBehaviorForDocumentSize() {
+        if #available(macOS 15.0, *) {
+            let isLarge = (textStorage?.length ?? 0) > Self.writingToolsDisableThreshold
+            let desired: NSWritingToolsBehavior = isLarge ? .none : .limited
+            if writingToolsBehavior != desired {
+                writingToolsBehavior = desired
+            }
+        }
+    }
+
     // MARK: - Drawing
 
     /// 標準の背景描画に加えてラインカーソル (現在行ハイライト) を描く。
@@ -303,6 +338,12 @@ class JeditTextView: NSTextView {
     /// applyTextStyle 等でカスタム typingAttributes を設定した後、別の位置に
     /// カーソルを移動してもカスタム属性が持ち越されてしまう問題を防止する。
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        // 大きな書類では Writing Tools を無効化してから super を呼ぶ。super の中で
+        // Writing Tools が選択変更を受けてアフォーダンス位置を計算し、書類全体の
+        // レイアウトを強制してフリーズするのを防ぐ。文字数が閾値をまたいだ場合にも
+        // 追従する (通常サイズでは Writing Tools はそのまま)。
+        updateWritingToolsBehaviorForDocumentSize()
+
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
 
         // ラインカーソル (現在行ハイライト) の再描画。stillSelecting 中も矩形変化の
