@@ -209,10 +209,15 @@ extension EditorWindowController {
             toolbar.removeItem(at: 0)
         }
 
-        // 保存された順序で項目を挿入
-        for (index, identifierString) in savedIdentifiers.enumerated() {
+        // 保存された順序で項目を挿入する。
+        // 常に現在の末尾 (items.count) へ挿入することで、デリゲートが item を
+        // 生成できない識別子 (例: Jedit Pro で保存されたスマートインデックス項目を
+        // Jedit-open で開いた場合) はスキップされ、後続項目の挿入 index がずれて
+        // NSToolbar の "index<=[_currentItems count]" アサーションでクラッシュする
+        // のを防ぐ。認識できる項目は保存順で復元される。
+        for identifierString in savedIdentifiers {
             let identifier = NSToolbarItem.Identifier(identifierString)
-            toolbar.insertItem(withItemIdentifier: identifier, at: index)
+            toolbar.insertItem(withItemIdentifier: identifier, at: toolbar.items.count)
         }
     }
 

@@ -1446,10 +1446,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Application Support 内のヘルプファイルを開く
     @IBAction func openJeditHelp(_ sender: Any?) {
         openHelpFile { _ in
+            // Jedit-open ではヘルプのブックマークパネルを自動表示する。
+            // Jedit Pro ではヘルプ閲覧の妨げになるため自動表示しない。
+            #if !JEDIT_PRO
             let bpc = BookmarkPanelController.shared
             if !bpc.isPanelVisible {
                 bpc.showPanel()
             }
+            #endif
         }
     }
 
