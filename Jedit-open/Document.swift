@@ -522,10 +522,26 @@ class Document: NSDocument {
         return !FileManager.default.isWritableFile(atPath: url.path)
     }
 
-    /// Finder でロックされたファイルの場合は変更カウント更新をブロックし、
-    /// _checkAutosavingThenUpdateChangeCount: による autosave 安全性チェック
-    /// （Unlock/Duplicate/Cancel ダイアログ）の発生を防ぐ
+    /// Finder でロックされたファイルの場合は「dirty 化する方向」の変更カウント更新を
+    /// ブロックし、_checkAutosavingThenUpdateChangeCount: による autosave 安全性チェック
+    /// （Unlock/Duplicate/Cancel ダイアログ）の発生を防ぐ。
+    ///
+    /// ただし `.changeCleared`（編集フラグを下げる操作）はロック状態に関わらず常に通す。
+    /// clear は autosave もデータ損失も引き起こさないため、ブロックする理由がない
+    /// （AppKit 自身も保存成功後に毎回 `.changeCleared` を呼ぶ）。むしろブロックすると、
+    /// ロード時に AppKit が一瞬立てる編集フラグ（_endTopLevelGroupings 由来）を
+    /// finishInitialLoading の `.changeCleared` でリセットできず、読み取り専用書類が
+    /// 「編集済み」で開いてしまう。とりわけサンドボックス署名版では isLocked の誤検知
+    /// （親フォルダ xattr 読み取り拒否）でロック判定がロード後に true へ切り替わり、
+    /// 「ロード時の changeDone は通る → 直後の changeCleared だけブロックされる」という
+    /// 非対称が起きるため、読み取り専用書類全般で発生しうる（ヘルプファイルで再現）。
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        // 編集フラグを下げる clear はロック状態に関わらず常に通す
+        if change == .changeCleared {
+            super.updateChangeCount(change)
+            return
+        }
+
         if self.isLocked, isFileActuallyLocked {
             if !isLockedFileHandled {
                 // 初回のみ編集ロック処理を実行
@@ -537,7 +553,7 @@ class Document: NSDocument {
                     }
                 }
             }
-            return  // ロック中は変更カウント更新をすべてブロック → autosave チェックが発生しない
+            return  // ロック中は dirty 化する変更カウント更新をブロック → autosave チェックが発生しない
         }
         super.updateChangeCount(change)
     }
