@@ -2433,10 +2433,20 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     /// presetData のスケールを更新
     func updatePresetDataScale() {
-        if let scale = scrollView1?.magnification {
-            textDocument?.presetData?.view.scale = scale
-            markDocumentAsEdited()
-        }
+        guard let scale = scrollView1?.magnification,
+              let currentScale = textDocument?.presetData?.view.scale else { return }
+
+        // 実質同値なら何もしない。
+        // 書類を開く時に applyPresetData が保存済みスケールを setZoomLevel で適用すると
+        // magnificationDidChange 通知経由でここに到達するが、その場合 scale は
+        // presetData の値と同一。無条件に markDocumentAsEdited() すると「開いただけで
+        // 編集済み」になる。これは finishInitialLoading の changeCleared とのレースで、
+        // マシンによっては編集済みが残る (TestFlight ユーザーの「ヘルプが編集済みで
+        // 開く」問題の実犯。ズーム倍率 1.0 以外を保存した書類すべてで起こりうる)。
+        guard abs(currentScale - scale) > 0.0001 else { return }
+
+        textDocument?.presetData?.view.scale = scale
+        markDocumentAsEdited()
     }
 
     // MARK: - Split View Actions — see EditorWindowController+SplitView.swift

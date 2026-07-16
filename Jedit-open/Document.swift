@@ -522,6 +522,83 @@ class Document: NSDocument {
         return !FileManager.default.isWritableFile(atPath: url.path)
     }
 
+    // MARK: - Bundled Help Documents
+
+    /// この書類がアプリ同梱のヘルプ/Tips (Application Support/Jedit/Help/ 配下) かどうか。
+    private var isBundledHelpDocument: Bool {
+        guard let url = fileURL,
+              let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return false
+        }
+        let helpDirPath = appSupport.appendingPathComponent("Jedit/Help", isDirectory: true)
+            .resolvingSymlinksInPath().path
+        let filePath = url.resolvingSymlinksInPath().path
+        return filePath.hasPrefix(helpDirPath + "/")
+    }
+
+    /// 同梱ヘルプ/Tips が読み取り専用表示中かどうか。
+    /// この間はどの経路からも書類を「編集済み」にしない (dirty 化ブロック +
+    /// isDocumentEdited / hasUnautosavedChanges を false 固定)。
+    /// 同梱マニュアルはユーザーデータではなく zip から再生成可能なため、閉じる時の
+    /// 保存確認・自動保存・バージョン退避 (サンドボックス環境で DocumentRevisions の
+    /// rename エラーになる) は一切不要。TestFlight の特定環境でのみ「編集済み」の
+    /// まま開く症状 (ローカル未再現) に対する恒久対策。
+    /// ユーザーが編集ロックを解除した場合 (preventEditing=false) は通常書類として
+    /// 振る舞い、編集・保存も従来どおり可能。
+    private var isReadOnlyBundledHelp: Bool {
+        guard presetData?.view.preventEditing == true else { return false }
+        return isBundledHelpDocument
+    }
+
+    override var isDocumentEdited: Bool {
+        if isReadOnlyBundledHelp { return false }
+        return super.isDocumentEdited
+    }
+
+    override var hasUnautosavedChanges: Bool {
+        if isReadOnlyBundledHelp { return false }
+        return super.hasUnautosavedChanges
+    }
+
+    /// 同梱ヘルプ/Tips の変更カウント診断ログ。
+    /// TestFlight 特定環境でのみ再現する「編集済みで開く」問題の原因特定用。
+    /// 再現環境で `log show --last 30m --predicate 'subsystem == "jp.co.artman21.Jedit"'`
+    /// を実行して回収する。原因確定後に削除予定。
+    private func logChangeCountForBundledHelp(_ change: NSDocument.ChangeType) {
+        guard isBundledHelpDocument else { return }
+        let name: String
+        switch change {
+        case .changeDone: name = "done"
+        case .changeUndone: name = "undone"
+        case .changeRedone: name = "redone"
+        case .changeCleared: name = "cleared"
+        case .changeReadOtherContents: name = "readOtherContents"
+        case .changeAutosaved: name = "autosaved"
+        case .changeDiscardable: name = "discardable"
+        @unknown default: name = "raw:\(change.rawValue)"
+        }
+        let logger = Logger(subsystem: "jp.co.artman21.Jedit", category: "changecount")
+        logger.error("updateChangeCount(\(name, privacy: .public)) doc=\(self.fileURL?.lastPathComponent ?? "?", privacy: .public) isLocked=\(self.isLocked) fileLocked=\(self.isFileActuallyLocked) editedBefore=\(super.isDocumentEdited)")
+        // dirty 化系の呼び出しのみスタックを記録 (呼び出し元の特定用)
+        if change != .changeCleared && change != .changeAutosaved {
+            for (i, frame) in Thread.callStackSymbols.dropFirst(2).prefix(12).enumerated() {
+                logger.error("  #\(i) \(frame, privacy: .public)")
+            }
+        }
+    }
+
+    /// 同梱ヘルプ/Tips の状態スナップショットを診断ログに記録する。
+    /// showWindows 直後と 3 秒後 (非同期の状態復元完了後) に呼び、
+    /// 「編集済み」フラグがいつ・どの経路で立つのかを切り分ける。
+    /// updateChangeCount のログが 1 件も無いのに editedSuper=true になっていれば、
+    /// AppKit 内部経路 (updateChangeCount を経由しない) で dirty 化している証拠になる。
+    func logBundledHelpState(context: String) {
+        guard isBundledHelpDocument else { return }
+        let logger = Logger(subsystem: "jp.co.artman21.Jedit", category: "helpstate")
+        let writable = fileURL.map { FileManager.default.isWritableFile(atPath: $0.path) } ?? false
+        logger.error("[\(context, privacy: .public)] doc=\(self.fileURL?.lastPathComponent ?? "?", privacy: .public) isLocked=\(self.isLocked) fileWritable=\(writable) editedSuper=\(super.isDocumentEdited) preventEditing=\(self.presetData?.view.preventEditing == true)")
+    }
+
     /// Finder でロックされたファイルの場合は「dirty 化する方向」の変更カウント更新を
     /// ブロックし、_checkAutosavingThenUpdateChangeCount: による autosave 安全性チェック
     /// （Unlock/Duplicate/Cancel ダイアログ）の発生を防ぐ。
@@ -536,9 +613,17 @@ class Document: NSDocument {
     /// 「ロード時の changeDone は通る → 直後の changeCleared だけブロックされる」という
     /// 非対称が起きるため、読み取り専用書類全般で発生しうる（ヘルプファイルで再現）。
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        // 診断: 同梱ヘルプ/Tips の変更カウント呼び出しをすべて記録
+        logChangeCountForBundledHelp(change)
+
         // 編集フラグを下げる clear はロック状態に関わらず常に通す
         if change == .changeCleared {
             super.updateChangeCount(change)
+            return
+        }
+
+        // 同梱ヘルプ/Tips は読み取り専用表示中はいかなる経路でも dirty 化させない
+        if isReadOnlyBundledHelp {
             return
         }
 
@@ -657,6 +742,16 @@ class Document: NSDocument {
                 self.textStorage.setAttributedString(refreshed)
                 // 2回目のパースではキャッシュ済み画像が直接挿入されるため
                 // loadRemoteImagesは不要（プレースホルダーが存在しない）
+            }
+        }
+
+        // 診断: 同梱ヘルプ/Tips の初期状態を記録 (「編集済みで開く」問題の調査用)。
+        // 表示直後と、非同期の状態復元 (選択範囲・スクロール・ブックマーク) が
+        // 完了しているはずの 3 秒後の 2 回記録し、フラグが立つタイミングを切り分ける。
+        if isBundledHelpDocument {
+            logBundledHelpState(context: "showWindows")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                self?.logBundledHelpState(context: "showWindows+3s")
             }
         }
     }
