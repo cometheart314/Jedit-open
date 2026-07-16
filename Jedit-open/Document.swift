@@ -525,7 +525,8 @@ class Document: NSDocument {
     // MARK: - Bundled Help Documents
 
     /// この書類がアプリ同梱のヘルプ/Tips (Application Support/Jedit/Help/ 配下) かどうか。
-    private var isBundledHelpDocument: Bool {
+    /// EditorWindowController からも参照する (同梱ヘルプは前回位置の復元をしない等)。
+    var isBundledHelpDocument: Bool {
         guard let url = fileURL,
               let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return false
@@ -560,12 +561,11 @@ class Document: NSDocument {
         return super.hasUnautosavedChanges
     }
 
-    /// 同梱ヘルプ/Tips の変更カウント診断ログ。
+    /// 変更カウントの診断ログ (全書類対象)。
     /// TestFlight 特定環境でのみ再現する「編集済みで開く」問題の原因特定用。
     /// 再現環境で `log show --last 30m --predicate 'subsystem == "jp.co.artman21.Jedit"'`
     /// を実行して回収する。原因確定後に削除予定。
-    private func logChangeCountForBundledHelp(_ change: NSDocument.ChangeType) {
-        guard isBundledHelpDocument else { return }
+    private func logChangeCountDiagnostics(_ change: NSDocument.ChangeType) {
         let name: String
         switch change {
         case .changeDone: name = "done"
@@ -579,8 +579,10 @@ class Document: NSDocument {
         }
         let logger = Logger(subsystem: "jp.co.artman21.Jedit", category: "changecount")
         logger.error("updateChangeCount(\(name, privacy: .public)) doc=\(self.fileURL?.lastPathComponent ?? "?", privacy: .public) isLocked=\(self.isLocked) fileLocked=\(self.isFileActuallyLocked) editedBefore=\(super.isDocumentEdited)")
-        // dirty 化系の呼び出しのみスタックを記録 (呼び出し元の特定用)
-        if change != .changeCleared && change != .changeAutosaved {
+        // 「未編集 → dirty 化」の遷移のみスタックを記録 (犯人特定にはこの遷移が重要。
+        //  編集中の連続 changeDone にスタックを付けるとログが膨大になるため抑制)
+        if change != .changeCleared && change != .changeAutosaved && change != .changeUndone,
+           !super.isDocumentEdited {
             for (i, frame) in Thread.callStackSymbols.dropFirst(2).prefix(12).enumerated() {
                 logger.error("  #\(i) \(frame, privacy: .public)")
             }
@@ -613,8 +615,8 @@ class Document: NSDocument {
     /// 「ロード時の changeDone は通る → 直後の changeCleared だけブロックされる」という
     /// 非対称が起きるため、読み取り専用書類全般で発生しうる（ヘルプファイルで再現）。
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
-        // 診断: 同梱ヘルプ/Tips の変更カウント呼び出しをすべて記録
-        logChangeCountForBundledHelp(change)
+        // 診断: 変更カウント呼び出しを記録 (全書類対象)
+        logChangeCountDiagnostics(change)
 
         // 編集フラグを下げる clear はロック状態に関わらず常に通す
         if change == .changeCleared {
@@ -1338,8 +1340,27 @@ class Document: NSDocument {
             isLocked = false
         }
 
-        // Finder ロックされている場合は書き込みをスキップ
-        if isLocked { return }
+        // Finder ロック (immutable) は「編集データ (本文)」を保護するためのもので、
+        // 編集形式 (presetData = ウィンドウ位置・カーソル位置・表示設定等) まで
+        // 凍結する意図ではない。presetData は常に最新へ更新する。
+        // ただし immutable フラグは setxattr も拒否するため、ロック中は一時的に
+        // フラグを外して書き込み、終了後に必ず戻す。
+        // (かつてはロック中スキップだったため、ロックした書類を閉じても位置が
+        //  保存されず、次に開くと古い位置が復元される症状が出ていた)
+        if isLocked {
+            do {
+                try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: url.path)
+            } catch {
+                Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+                    .error("presetData xattr write skipped: cannot lift immutable flag for \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+                return
+            }
+        }
+        defer {
+            if isLocked {
+                try? FileManager.default.setAttributes([.immutable: true], ofItemAtPath: url.path)
+            }
+        }
 
         // stat で元のアクセス日時・修正日時を取得
         var originalStat = stat()
@@ -1363,7 +1384,9 @@ class Document: NSDocument {
             }
 
             if result != 0 {
-                Swift.print("Failed to write preset data to extended attribute: \(errno)")
+                // 診断も兼ねて unified log に出す (log show で回収可能)
+                Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+                    .error("presetData xattr write failed for \(url.lastPathComponent, privacy: .public): errno=\(errno)")
             } else {
                 // 拡張属性の書き込み成功後、修正日付を元に戻す
                 if statResult == 0 {
@@ -1509,8 +1532,9 @@ class Document: NSDocument {
                 // RTF/RTFDファイルから読み込んだ document attributes の properties を適用
                 // （拡張属性よりも RTF document attributes の properties を優先）
                 self.applyLoadedDocumentAttributeProperties()
-                // ビュー・ページ設定も Document Attributes から適用（presetData より優先）
-                self.applyLoadedDocumentAttributeViewSettings()
+                // ビュー・ページ設定も Document Attributes から適用（presetData より優先。
+                // ただしウィンドウサイズ・ズームは xattr の方が新しいためスキップする）
+                self.applyLoadedDocumentAttributeViewSettings(presetDataFromXattr: true)
 
                 // ブックマーク復元は read の終端（ルビ・傍点パースの後）で行う
             }

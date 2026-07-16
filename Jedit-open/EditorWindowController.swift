@@ -24,6 +24,7 @@
 //
 
 import Cocoa
+import os.log
 
 // MARK: - Display Mode
 
@@ -716,6 +717,11 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     private func restoreSelectionAndScrollPosition() {
         guard let presetData = textDocument?.presetData else { return }
         let viewData = presetData.view
+
+        // 診断: 復元しようとしている位置を記録 (「前回と違う位置で開く」問題の調査用。
+        // windowWillClose 側の保存ログと突き合わせて、位置がどこで陳腐化するかを特定する)
+        Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+            .error("restore doc=\(self.textDocument?.fileURL?.lastPathComponent ?? "?", privacy: .public) selLoc=\(viewData.selectedRangeLocation ?? -1) selLen=\(viewData.selectedRangeLength ?? -1) scrollY=\(viewData.scrollPositionY ?? -1)")
 
         // 選択範囲を先に復元（スクロール位置より先に行う）
         var restoredSelectedRange: NSRange?
@@ -2996,6 +3002,10 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         document.presetData?.pageLayout.rightMarginPoints = document.printInfo.rightMargin
         document.presetData?.pageLayout.bottomMarginPoints = document.printInfo.bottomMargin
         document.presetData?.pageLayout.printScale = document.printInfo.scalingFactor
+
+        // 診断: 閉じる時に保存する位置を記録 (「前回と違う位置で開く」問題の調査用)
+        Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+            .error("saveOnClose doc=\(url.lastPathComponent, privacy: .public) selLoc=\(document.presetData?.view.selectedRangeLocation ?? -1) selLen=\(document.presetData?.view.selectedRangeLength ?? -1) scrollY=\(document.presetData?.view.scrollPositionY ?? -1) displayMode=\(String(describing: self.displayMode), privacy: .public)")
 
         // プリセットデータを拡張属性に保存（修正日付を保持）
         document.savePresetDataToExtendedAttribute(at: url)

@@ -1596,7 +1596,14 @@ extension Document {
 
     /// 一時保存した document attributes のビュー・ページ設定を presetData に適用
     /// Document Attributes の値で presetData を上書きすることで、presetData よりも優先する
-    func applyLoadedDocumentAttributeViewSettings() {
+    /// - Parameter presetDataFromXattr: presetData が拡張属性から復元されている場合 true。
+    ///   この場合、ウィンドウサイズ (.viewSize) とズーム (.viewZoom) は RTF 文書属性で
+    ///   上書きしない。xattr の値はウィンドウを閉じるたびに更新される最新値だが、
+    ///   RTF 文書属性は本文を保存した時にしか更新されないため、読み取り専用書類
+    ///   (ヘルプ等、本文を保存しない) では RTF 内の古い値が毎回勝ってしまい、
+    ///   「ウィンドウ位置は復元されるのにサイズだけ執筆時の値へリセットされる」
+    ///   症状になる (位置 windowX/Y は RTF 文書属性に存在しないため生き残る)。
+    func applyLoadedDocumentAttributeViewSettings(presetDataFromXattr: Bool = false) {
         guard let settings = loadedDocumentAttributeViewSettings else { return }
 
         // 用紙サイズ
@@ -1627,14 +1634,14 @@ extension Document {
             presetData?.view.pageMode = (viewMode == 1)
         }
 
-        // ウィンドウサイズ
-        if let viewSize = settings[.viewSize] as? NSSize {
+        // ウィンドウサイズ（xattr 復元時はスキップ: xattr の方が新しい）
+        if !presetDataFromXattr, let viewSize = settings[.viewSize] as? NSSize {
             presetData?.view.windowWidth = viewSize.width
             presetData?.view.windowHeight = viewSize.height
         }
 
-        // ズーム（100 = 100%）
-        if let viewZoom = settings[.viewZoom] as? CGFloat, viewZoom > 0 {
+        // ズーム（100 = 100%。xattr 復元時はスキップ: xattr の方が新しい）
+        if !presetDataFromXattr, let viewZoom = settings[.viewZoom] as? CGFloat, viewZoom > 0 {
             presetData?.view.scale = viewZoom / 100.0
         }
 

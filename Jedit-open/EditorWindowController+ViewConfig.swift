@@ -83,7 +83,11 @@ extension EditorWindowController {
             pagesView2?.lineNumberMode = lineNumberMode
         }
 
-        // presetData に反映
+        // presetData に反映（値が実際に変わった時だけ dirty 化する。
+        // applyPresetData など「開く時の保存済み設定の適用」からも呼ばれるため、
+        // 無条件に markDocumentAsEdited() すると開いただけで書類が「編集済み」に
+        // なりうる。updatePresetDataScale の同値ガードと同じ趣旨）
+        let previousType = textDocument?.presetData?.view.lineNumberType
         switch lineNumberMode {
         case .none:
             textDocument?.presetData?.view.lineNumberType = .none
@@ -92,7 +96,9 @@ extension EditorWindowController {
         case .row:
             textDocument?.presetData?.view.lineNumberType = .physical
         }
-        markDocumentAsEdited()
+        if let newType = textDocument?.presetData?.view.lineNumberType, newType != previousType {
+            markDocumentAsEdited()
+        }
     }
 
     internal func updateLineNumberView(for scrollView: NSScrollView, textView: NSTextView, lineNumberViewRef: inout LineNumberView?, constraintRef: inout NSLayoutConstraint?) {
