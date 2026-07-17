@@ -88,12 +88,37 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
                     if separation.isPasting {
                         // ペースト中は範囲を記録し、完了後にまとめて分離処理
                         separation.recordPastedRange(editedRange)
-                    } else {
+                    } else if Self.isUserTypingEvent(in: textView) {
+                        // キー入力由来の編集のみ発火させる (和欧間隔はタイピング時の機能)。
+                        // 書類の読み込み・保存後の RTFD 再読込・ロック解除後の再構築等の
+                        // プログラム的な全文置換でも editedCharacters が届くため、無条件に
+                        // 通すと開いた/保存しただけで全文にスペースが実挿入される
+                        // (TestFlight 2607017.0 のユーザーログで確定)。
                         separation.requestSeparation(for: editedRange)
                     }
                 }
             }
         }
+    }
+
+    /// 現在処理中のイベントが「テキストビューへのユーザーのキー入力」かどうか。
+    /// 和欧間隔の発火をタイピング由来の編集に限定するための判定。
+    /// - keyDown であること (プログラム的な編集は mouse イベント中や nil で届く)
+    /// - Command 修飾なし (Cmd+Z 等のショートカット由来の編集を除外。
+    ///   Cmd+V ペーストは isPasting 経路で別途処理される)
+    /// - イベントのウィンドウがテキストビューのウィンドウであること
+    /// - ファーストレスポンダがテキストビュー自身であること
+    ///   (検索バーの Return キーによる置換等を除外)
+    private static func isUserTypingEvent(in textView: NSTextView) -> Bool {
+        guard let event = NSApp.currentEvent,
+              event.type == .keyDown,
+              !event.modifierFlags.contains(.command),
+              let window = textView.window,
+              event.window === window,
+              window.firstResponder === textView else {
+            return false
+        }
+        return true
     }
 
     /// プレーンテキストで属性が変更された場合、段落スタイルを全文に適用

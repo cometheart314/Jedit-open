@@ -250,12 +250,14 @@ class SmartLanguageSeparation {
         }
 
         // カーソル位置を補正
-        // 挿入前のカーソル位置を基準に、それより前 (同位置含む) に実際に挿入された
-        // スペースの数だけ後方へずらす。タイピング中 (カーソル = 編集範囲末尾) は
-        // 従来どおり入力文字の直後に留まり、プログラム的な編集でカーソルが対象範囲
-        // から離れている場合もカーソルが飛ばない。
+        // 挿入前のカーソル位置を基準に、それより厳密に前に実際に挿入された
+        // スペースの数だけ後方へずらす。カーソル位置ちょうどへの挿入
+        // (タイプした文字の直後の境界に入る後置スペース) は数えない。
+        // これを `<=` で数えるとカーソルが後置スペースの後ろへ移動してしまい、
+        // 「あいう|えお」の間に manual と打つと「m a n u a l」と1文字ごとに
+        // スペースが入るバグになる。
         guard !insertedPositions.isEmpty else { return }
-        let spacesBeforeCaret = insertedPositions.filter { $0 <= selectionBefore }.count
+        let spacesBeforeCaret = insertedPositions.filter { $0 < selectionBefore }.count
         textView.setSelectedRange(NSRange(location: selectionBefore + spacesBeforeCaret, length: 0))
     }
 
