@@ -161,6 +161,16 @@ class SmartLanguageSeparation {
         // テキストビューを取得
         guard let textView = textStorage.firstAttachedTextView as? JeditTextView else { return }
 
+        // 編集不可 (ヘルプ等の preventEditing 書類・ロック書類) では何もしない。
+        // shouldChangeText が false になるためスペースは挿入されないが、
+        // 以前は末尾のカーソル補正だけが無条件に実行され、開いただけで
+        // キャレットが対象範囲の末尾へ飛び、閉じる時にその位置が保存されて
+        // 「前回位置が蘇る」バグになっていた (TestFlight 2607017.0 ログで確定)。
+        guard textView.isEditable else {
+            requestedRange = nil
+            return
+        }
+
         // IME入力中は延期
         if textView.hasMarkedText() {
             if requestedRange != nil {
@@ -215,16 +225,23 @@ class SmartLanguageSeparation {
 
         guard !insertPositions.isEmpty else { return }
 
+        // 挿入前のカーソル位置を記録（挿入後の補正基準にする）
+        let selectionBefore = textView.selectedRange().location
+
         // Undo グルーピング開始
         if textView.allowsUndo {
             textView.undoManager?.beginUndoGrouping()
         }
 
         // 後方から挿入（位置ずれ防止）
+        // 実際に挿入できた位置だけを記録する。shouldChangeText が false の場合
+        // (読み取り専用等) は挿入されないため、カーソル補正の対象にしない。
+        var insertedPositions: [Int] = []
         for position in insertPositions.reversed() {
             if textView.shouldChangeText(in: NSRange(location: position, length: 0), replacementString: " ") {
                 textStorage.replaceCharacters(in: NSRange(location: position, length: 0), with: " ")
                 textView.didChangeText()
+                insertedPositions.append(position)
             }
         }
 
@@ -233,10 +250,13 @@ class SmartLanguageSeparation {
         }
 
         // カーソル位置を補正
-        // 編集範囲の末尾より前に挿入されたスペースの数だけカーソルを後方に移動
-        let endPos = NSMaxRange(targetRange)
-        let spacesBeforeEnd = insertPositions.filter { $0 < endPos }.count
-        textView.setSelectedRange(NSRange(location: endPos + spacesBeforeEnd, length: 0))
+        // 挿入前のカーソル位置を基準に、それより前 (同位置含む) に実際に挿入された
+        // スペースの数だけ後方へずらす。タイピング中 (カーソル = 編集範囲末尾) は
+        // 従来どおり入力文字の直後に留まり、プログラム的な編集でカーソルが対象範囲
+        // から離れている場合もカーソルが飛ばない。
+        guard !insertedPositions.isEmpty else { return }
+        let spacesBeforeCaret = insertedPositions.filter { $0 <= selectionBefore }.count
+        textView.setSelectedRange(NSRange(location: selectionBefore + spacesBeforeCaret, length: 0))
     }
 
     // MARK: - Private Helpers
