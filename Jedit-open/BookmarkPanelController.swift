@@ -26,6 +26,7 @@
 //
 
 import Cocoa
+import os.log
 
 /// ブックマークのドラッグ＆ドロップ用パステボードタイプ
 private let bookmarkDragType = NSPasteboard.PasteboardType("jp.co.artman21.Jedit-open.bookmark")
@@ -735,6 +736,20 @@ class BookmarkPanelController: NSObject, NSOutlineViewDataSource, NSOutlineViewD
         guard !isReloading else { return }
         // Optionキーを押しながらクリックした場合はジャンプせず選択のみ
         guard !NSEvent.modifierFlags.contains(.option) else { return }
+
+        // パネルへの直接操作（パネル内のクリック/キー操作）による選択変更のみ
+        // ジャンプする。reloadData の行維持や書類切替等の「プログラム的な」選択変更で
+        // ジャンプすると、書類を開いただけでカーソルが前回選択中のブックマーク位置へ
+        // 飛び、閉じる時にその位置が保存されて「古い位置が蘇る」symptom になる
+        // (TestFlight で報告されたヘルプの 16.11 復活問題の推定経路)。
+        guard let event = NSApp.currentEvent,
+              event.window === bookmarkPanel,
+              [.leftMouseDown, .leftMouseUp, .keyDown].contains(event.type) else {
+            Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+                .error("bookmark panel selection changed programmatically (no jump): \(self.selectedBookmark()?.displayName ?? "-", privacy: .public)")
+            return
+        }
+
         guard let bookmark = selectedBookmark(),
               let document = currentDocument() else { return }
         document.selectAnchor(identifier: bookmark.uuid)

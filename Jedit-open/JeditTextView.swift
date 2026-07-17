@@ -25,6 +25,7 @@
 
 import Cocoa
 import UniformTypeIdentifiers
+import os.log
 
 // MARK: - JeditTextView
 
@@ -343,6 +344,24 @@ class JeditTextView: NSTextView {
         // レイアウトを強制してフリーズするのを防ぐ。文字数が閾値をまたいだ場合にも
         // 追従する (通常サイズでは Writing Tools はそのまま)。
         updateWritingToolsBehaviorForDocumentSize()
+
+        // 診断: プログラム的な大ジャンプの発火経路特定用
+        // (「開いただけでカーソルが前回の比較位置へ飛び、閉じる時に保存されて蘇る」
+        //  問題の調査。TestFlight ユーザーログで機構は確定済みだが発火元が未特定。
+        //  ユーザーのクリック/キー操作由来は currentEvent で除外する。確定後に削除予定)
+        if !stillSelecting,
+           let newLoc = ranges.first?.rangeValue.location,
+           abs(newLoc - selectedRange().location) > 500 {
+            let ev = NSApp.currentEvent
+            let isUserInput = ev != nil && [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .keyDown].contains(ev!.type) && ev!.window === self.window
+            if !isUserInput {
+                let logger = Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+                logger.error("programmatic caret jump \(self.selectedRange().location) -> \(newLoc) doc=\((self.window?.windowController?.document as? NSDocument)?.fileURL?.lastPathComponent ?? "?", privacy: .public)")
+                for (i, frame) in Thread.callStackSymbols.dropFirst(1).prefix(10).enumerated() {
+                    logger.error("  #\(i) \(frame, privacy: .public)")
+                }
+            }
+        }
 
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
 

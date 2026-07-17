@@ -27,6 +27,7 @@
 
 import Cocoa
 import ObjectiveC
+import os.log
 
 // MARK: - Custom Anchor Attribute Key
 
@@ -219,6 +220,14 @@ extension Document {
     @discardableResult
     func selectAnchor(identifier: String, registerUndo: Bool = false) -> Bool {
         guard let textView = currentTextView else { return false }
+
+        // 診断: プログラム的なカーソルジャンプの発火経路特定用
+        // (「開いただけで前回のブックマーク位置が蘇る」問題の調査。確定後に削除予定)
+        let jumpLogger = Logger(subsystem: "jp.co.artman21.Jedit", category: "position")
+        jumpLogger.error("selectAnchor doc=\(self.fileURL?.lastPathComponent ?? "?", privacy: .public) id=\(identifier.suffix(8), privacy: .public)")
+        for (i, frame) in Thread.callStackSymbols.dropFirst(1).prefix(8).enumerated() {
+            jumpLogger.error("  #\(i) \(frame, privacy: .public)")
+        }
 
         let fullRange = NSRange(location: 0, length: textStorage.length)
         var foundRange: NSRange?

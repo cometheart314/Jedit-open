@@ -629,6 +629,19 @@ class Document: NSDocument {
             return
         }
 
+        // ロード完了 (finishInitialLoading の clear) 後に遅延着弾する AppKit 内部の
+        // spurious changeDone を 1 発だけ吸収する。実編集は textStorage 編集
+        // (noteTextStorageEdited) を伴うため吸収されない。これを通すと
+        // 「開いただけで編集済み」になる (遅いマシンの TestFlight ログで確定)。
+        if change == .changeDone, swallowNextSpuriousChangeDone, !isDocumentEdited,
+           let armedAt = spuriousSwallowArmedAt,
+           Date().timeIntervalSince(armedAt) < Self.spuriousSwallowTTL {
+            swallowNextSpuriousChangeDone = false
+            Logger(subsystem: "jp.co.artman21.Jedit", category: "changecount")
+                .error("swallowed spurious load-time changeDone doc=\(self.fileURL?.lastPathComponent ?? "?", privacy: .public)")
+            return
+        }
+
         if self.isLocked, isFileActuallyLocked {
             if !isLockedFileHandled {
                 // 初回のみ編集ロック処理を実行
@@ -797,6 +810,38 @@ class Document: NSDocument {
 
     @objc private func finishInitialLoading() {
         updateChangeCount(.changeCleared)
+        // AppKit はロード時の内部編集による changeDone を
+        // _checkAutosavingThenUpdateChangeCount 経由で「遅延」して届けることがあり、
+        // 遅いマシン (画像の多い RTFD 等) ではこの clear の 100ms 以上後に着弾して
+        // 書類が「編集済み」で開いてしまう (TestFlight ユーザーログで確定。
+        // 速いマシンでは clear より先に着弾するため見えない)。
+        // clear 後に届く「最初の1発」の spurious done を吸収するために武装する。
+        // 実際のユーザー編集は textStorage 編集を伴う (didProcessEditing で解除)
+        // ため誤って吸収しない。さらに短い有効期限を設け、期限後のユーザー操作
+        // (属性のみの編集等、文字編集を伴わない changeDone) を誤って吸収しない。
+        swallowNextSpuriousChangeDone = true
+        spuriousSwallowArmedAt = Date()
+    }
+
+    /// finishInitialLoading 後に遅延着弾する AppKit 内部の spurious changeDone を
+    /// 1 発だけ吸収するためのフラグ。textStorage が実際に編集されたら解除する。
+    private var swallowNextSpuriousChangeDone = false
+
+    /// 吸収フラグを武装した時刻。有効期限 (spuriousSwallowTTL) を過ぎたら吸収しない。
+    /// 速いマシンでは spurious done が clear より先に着弾しフラグが残留するため、
+    /// 期限なしだと後刻のユーザー操作 (例: 選択範囲のボールド化 = 属性のみの編集) の
+    /// changeDone を 1 発食ってしまい、保存確認が出ないデータ損失リスクになる。
+    private var spuriousSwallowArmedAt: Date?
+
+    /// spurious changeDone 吸収の有効期限 (秒)。ユーザーログでは clear の
+    /// 約 120ms 後に着弾。大きな書類でのばらつきに余裕を持たせつつ、
+    /// 人間の操作が始まる前に確実に失効する長さにする。
+    private static let spuriousSwallowTTL: TimeInterval = 2.0
+
+    /// textStorage が実際に編集された時に FontFallbackRecoveryDelegate から呼ばれる。
+    /// 以降の changeDone は実編集由来とみなし、spurious 吸収を解除する。
+    func noteTextStorageEdited() {
+        swallowNextSpuriousChangeDone = false
     }
 
     /// サービスメニュー等でプログラム的に内容を流し込んだ新規書類を「編集済み」と

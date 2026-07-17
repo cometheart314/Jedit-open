@@ -61,6 +61,13 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
         guard let document = document else { return }
 
+        // 実編集の発生を Document へ通知 (ロード後の spurious changeDone 吸収の解除用)。
+        // 文字の増減を伴う編集のみを「実編集」とみなす。属性のみの編集
+        // (editedAttributes) はレイアウト中の fixAttributes 等でも発生するため対象外。
+        if editedMask.contains(.editedCharacters) {
+            document.noteTextStorageEdited()
+        }
+
         // --- プレーンテキストの段落スタイル統一処理 ---
         if document.documentType == .plain,
            editedMask.contains(.editedAttributes),
