@@ -240,7 +240,13 @@ class LinkPanelController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
               let textStorage = textView.textStorage else { return }
 
         let selectedRange = textView.selectedRange()
-        let urlString = urlField.stringValue.trimmingCharacters(in: .whitespaces)
+        let rawURLString = urlField.stringValue.trimmingCharacters(in: .whitespaces)
+        // 手入力でアンカー ID (JEDITANCHOR:...) が指定された場合は書類内リンク形式
+        // (JEDITLINK:...) に正規化する。JEDITANCHOR: のまま埋め込むと、読み込み時に
+        // アンカーの残骸として一括除去されリンクが消えてしまう。
+        let urlString = rawURLString.hasPrefix(BookmarkLinkScheme.anchorPrefix)
+            ? BookmarkLinkScheme.linkValue(forAnchorID: rawURLString)
+            : rawURLString
         let displayText = displayTextField.stringValue
 
         guard !urlString.isEmpty else {

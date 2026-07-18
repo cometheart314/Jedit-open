@@ -794,10 +794,13 @@ class BookmarkPanelController: NSObject, NSOutlineViewDataSource, NSOutlineViewD
         // パネル内の並べ替え用
         pasteboardItem.setString(bookmark.uuid, forType: bookmarkDragType)
 
-        // 書類へのドロップ用: ブックマーク名にアンカーリンクを付けた RTF データ
+        // 書類へのドロップ用: ブックマーク名にアンカーリンクを付けた RTF データ。
+        // 値はアンカー ID そのもの (JEDITANCHOR:) ではなく書類内リンク用の
+        // JEDITLINK: 形式にする。JEDITANCHOR: のままだと、読み込み時にアンカーの
+        // 残骸として一括除去され、埋め込んだリンクが消えてしまう。
         let linkText = NSAttributedString(
             string: bookmark.displayName,
-            attributes: [.link: bookmark.uuid]
+            attributes: [.link: BookmarkLinkScheme.linkValue(forAnchorID: bookmark.uuid)]
         )
         if let rtfData = try? linkText.data(
             from: NSRange(location: 0, length: linkText.length),

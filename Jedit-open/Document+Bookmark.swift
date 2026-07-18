@@ -38,6 +38,51 @@ extension NSAttributedString.Key {
     static let anchor = NSAttributedString.Key("jp.co.artman21.Jedit-open.anchor")
 }
 
+// MARK: - Anchor / In-Document Link Prefixes
+
+/// ブックマークの「アンカー（飛び先）」と「書類内リンク（参照）」を表す文字列プレフィックス。
+///
+/// 両者は別物として区別しなければならない:
+/// - アンカー: ブックマークの位置そのもの。メモリ上は `.anchor` 属性。RTF はカスタム属性を
+///   落とすため、保存時のみ一時的に `.link` (`JEDITANCHOR:`) へ変換して書き出す
+///   (convertAnchorsToLinksForSave)。読み込み後は presetData から `.anchor` を復元し、
+///   残った `JEDITANCHOR:` リンクは removeAllAnchorLinkAttributes で除去する。
+/// - 書類内リンク: ブックマークパネルから本文へドロップした参照。ユーザーが意図して
+///   埋め込んだ本物の `.link` であり、保存・読み込みを通じて保持されなければならない。
+///
+/// かつては両者とも `JEDITANCHOR:` を使っていたため、読み込み時の一括除去が書類内リンクまで
+/// 巻き込んで消してしまっていた。リンク側に専用プレフィックスを与えて区別する。
+enum BookmarkLinkScheme {
+    /// アンカー（飛び先）を表すプレフィックス。
+    static let anchorPrefix = "JEDITANCHOR:"
+    /// 書類内リンク（アンカーへの参照）を表すプレフィックス。
+    static let linkPrefix = "JEDITLINK:"
+
+    /// アンカー ID (`JEDITANCHOR:<UUID>`) を書類内リンクの値 (`JEDITLINK:<UUID>`) に変換する。
+    static func linkValue(forAnchorID anchorID: String) -> String {
+        guard anchorID.hasPrefix(anchorPrefix) else { return anchorID }
+        return linkPrefix + anchorID.dropFirst(anchorPrefix.count)
+    }
+
+    /// リンク属性値からジャンプ先のアンカー ID (`JEDITANCHOR:<UUID>`) を取り出す。
+    /// 新形式 (`JEDITLINK:`) と、旧形式・アンカー由来 (`JEDITANCHOR:`) の両方を受け付ける。
+    /// ブックマーク関連のリンクでない場合は nil。
+    static func anchorID(fromLinkValue value: String) -> String? {
+        if value.hasPrefix(linkPrefix) {
+            return anchorPrefix + value.dropFirst(linkPrefix.count)
+        }
+        if value.hasPrefix(anchorPrefix) {
+            return value
+        }
+        return nil
+    }
+
+    /// ブックマーク由来のリンク値（アンカー／書類内リンクのどちらか）かどうか。
+    static func isBookmarkLink(_ value: String) -> Bool {
+        return value.hasPrefix(anchorPrefix) || value.hasPrefix(linkPrefix)
+    }
+}
+
 // MARK: - Document + Bookmark
 
 extension Document {
@@ -395,7 +440,7 @@ extension Document {
         } else if let value = value {
             // その他の型の場合、文字列表現を試す
             let str = "\(value)"
-            if str.hasPrefix("JEDITANCHOR:") {
+            if BookmarkLinkScheme.isBookmarkLink(str) {
                 return str
             }
         }
@@ -403,13 +448,21 @@ extension Document {
     }
 
     /// textStorage 内の全ての JEDITANCHOR: リンク属性を削除する。
+    ///
+    /// 対象はアンカー（飛び先）の残骸のみ。保存時に `.anchor` → `.link` (`JEDITANCHOR:`) へ
+    /// 変換したものが RTF 読み込み後に残るため、`.anchor` を復元したうえでリンク表示
+    /// （青下線）を消す目的で除去する。
+    ///
+    /// 書類内リンク (`JEDITLINK:`) はユーザーが意図して埋め込んだ参照なので削除しない。
+    /// かつて両者が同じ `JEDITANCHOR:` を使っていた頃は、ここで書類内リンクまで巻き込んで
+    /// 削除してしまい「リンクを埋め込んで閉じて開くと消える」不具合になっていた。
     private func removeAllAnchorLinkAttributes() {
         let fullRange = NSRange(location: 0, length: textStorage.length)
         var rangesToRemove: [NSRange] = []
 
         textStorage.enumerateAttribute(.link, in: fullRange, options: []) { value, attrRange, _ in
             if let linkString = self.linkValueAsString(value),
-               linkString.hasPrefix("JEDITANCHOR:") {
+               linkString.hasPrefix(BookmarkLinkScheme.anchorPrefix) {
                 rangesToRemove.append(attrRange)
             }
         }

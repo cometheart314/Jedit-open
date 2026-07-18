@@ -810,10 +810,12 @@ extension EditorWindowController {
                 alert.addButton(withTitle: "Cancel".localized)
                 alert.beginSheetModal(for: window) { [weak self] response in
                     if response == .alertFirstButtonReturn {
-                        self?.performSetPreventEditing(editable: true)
+                        // Word(インポート) 書類の書き込み禁止解除は特別扱い（Undo 非対応）
+                        self?.performSetPreventEditing(editable: true, registerUndo: false)
                     }
                 }
             } else {
+                // 通常のプレーン/リッチテキスト書類のアンロックは Undo 可能
                 performSetPreventEditing(editable: true)
             }
         }
@@ -887,7 +889,14 @@ extension EditorWindowController {
     }
 
     /// 編集ロック状態を実際に変更する
-    internal func performSetPreventEditing(editable: Bool) {
+    ///
+    /// - Parameters:
+    ///   - editable: 編集可能にするなら true、読み取り専用にするなら false
+    ///   - registerUndo: Cmd+Z で戻せるよう Undo に登録するか。プレーン/リッチ
+    ///     テキストの通常のロック/アンロックは true（TextEdit と同様に取り消せる）。
+    ///     Markdown / Word(インポート) 書類の「書き込み禁止解除」は本文形式の
+    ///     切り替えを伴う特別な操作で取り消し対象にしないため false を渡す。
+    internal func performSetPreventEditing(editable: Bool, registerUndo: Bool = true) {
         var views: [NSTextView] = []
         if let tv = scrollView1?.documentView as? NSTextView { views.append(tv) }
         if let tv = scrollView2?.documentView as? NSTextView { views.append(tv) }
@@ -905,7 +914,26 @@ extension EditorWindowController {
 
         // presetDataに状態を保存
         textDocument?.presetData?.view.preventEditing = !editable
-        markDocumentAsEdited()
+
+        if registerUndo, let undoManager = textDocument?.undoManager {
+            // TextEdit 同様に Cmd+Z で戻せるよう、逆状態を再適用する Undo を登録する。
+            // document.undoManager に積むことで NSDocument が変更カウントを自動管理し、
+            // ロックで立った「編集済み」も Undo 実行時に一緒に解除される。このため
+            // ここでは markDocumentAsEdited() を呼ばない（呼ぶと二重カウントになり、
+            // Undo しても dirty が残ってしまう）。preventEditing の永続化は保存成功時に
+            // 無条件で走る writePresetDataToExtendedAttribute が担う。
+            undoManager.registerUndo(withTarget: self) { [weak self] _ in
+                self?.performSetPreventEditing(editable: !editable, registerUndo: true)
+            }
+            if !undoManager.isUndoing && !undoManager.isRedoing {
+                undoManager.setActionName(
+                    (editable ? "Allow Editing" : "Prevent Editing").localized)
+            }
+        } else {
+            // Undo 非対応の経路（md/Word の書き込み禁止解除など）、または
+            // undoManager が取得できない場合は従来通り手動で dirty 化する。
+            markDocumentAsEdited()
+        }
 
         // 編集ロックボタンを更新
         updateEditLockButtons()

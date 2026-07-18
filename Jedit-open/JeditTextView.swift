@@ -596,8 +596,11 @@ class JeditTextView: NSTextView {
             } else {
                 linkString = nil
             }
-            if let str = linkString, str.hasPrefix("JEDITANCHOR:") {
-                return str
+            // 書類内リンク (JEDITLINK:) とアンカー由来 (JEDITANCHOR:) の両方を受け付け、
+            // ジャンプ先のアンカー ID に正規化して返す
+            if let str = linkString,
+               let anchorID = BookmarkLinkScheme.anchorID(fromLinkValue: str) {
+                return anchorID
             }
         }
         return nil

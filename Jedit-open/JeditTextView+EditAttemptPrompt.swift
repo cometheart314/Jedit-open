@@ -144,8 +144,9 @@ extension JeditTextView {
             switch response {
             case .alertFirstButtonReturn:
                 // 編集ロック解除 (互換性警告は既にこのダイアログで説明済みなので
-                // performSetPreventEditing を直接呼ぶ)
-                wc.performSetPreventEditing(editable: true)
+                // performSetPreventEditing を直接呼ぶ)。Word(インポート) 書類の
+                // 書き込み禁止解除は特別扱いのため Undo 非対応。
+                wc.performSetPreventEditing(editable: true, registerUndo: false)
             case .alertSecondButtonReturn:
                 // 複製: 新しい書類を作って編集可能状態で開く
                 wc.duplicateImportedDocumentForEditing()

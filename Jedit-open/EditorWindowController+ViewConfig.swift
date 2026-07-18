@@ -731,18 +731,38 @@ extension EditorWindowController {
         }()
 
         guard let undoManager = document.undoManager else { return }
-        undoManager.beginUndoGrouping()
 
-        // Undo用に元のファイルタイプを記録
-        let oldFileType: String
-        if isRich {
-            oldFileType = textStorage.containsAttachments || document.documentType == .rtfd
-                ? "com.apple.rtfd" : "public.rtf"
-        } else {
-            oldFileType = "public.plain-text"
+        // Markdown ファイルの「書き込み禁止 → 許可」(rich→plain のソース展開) は、
+        // 編集そのものではなく編集を可能にするための表示変換である。ここを Undo 対象に
+        // すると、レンダリング済みリッチ状態とプレーンソースが噛み合わず、Undo で構造が
+        // 壊れてしまう。また「開いてロック解除しただけ」で編集済みになるのも不適切。
+        // そのため md アンロック時は Undo 登録を全面停止する。NSDocument の自動 dirty は
+        // Undo 登録を契機とするため、これにより textStorage 差し替え等による編集済み化も
+        // 同時に防げる（末尾の presetDataEdited も立てない）。
+        let isMdUnlock = isMarkdownToPlain
+        if isMdUnlock {
+            undoManager.disableUndoRegistration()
         }
-        undoManager.registerUndo(withTarget: self) { [weak self] target in
-            self?.performToggleRichText(newFileType: oldFileType)
+        defer {
+            if isMdUnlock {
+                undoManager.enableUndoRegistration()
+            }
+        }
+
+        if !isMdUnlock {
+            undoManager.beginUndoGrouping()
+
+            // Undo用に元のファイルタイプを記録
+            let oldFileType: String
+            if isRich {
+                oldFileType = textStorage.containsAttachments || document.documentType == .rtfd
+                    ? "com.apple.rtfd" : "public.rtf"
+            } else {
+                oldFileType = "public.plain-text"
+            }
+            undoManager.registerUndo(withTarget: self) { [weak self] target in
+                self?.performToggleRichText(newFileType: oldFileType)
+            }
         }
 
         // テキストビューのリッチテキスト関連プロパティを更新
@@ -772,7 +792,13 @@ extension EditorWindowController {
                 ?? MarkdownParser.markdownString(from: textStorage)
             document.isMarkdownDocument = false
             document.isImportedDocument = false
-            performSetPreventEditing(editable: true)
+            // 編集許可へ切り替える。ここで performSetPreventEditing を使うと
+            // markDocumentAsEdited により編集済みになってしまうため、編集済みにしない
+            // setAllTextViewsEditable を使い、フラグは手動で更新する
+            // (originalMarkdownText のクリアは performSetPreventEditing と同じ処理)。
+            document.originalMarkdownText = nil
+            document.presetData?.view.preventEditing = false
+            setAllTextViewsEditable(true)
 
             let range = NSRange(location: 0, length: textStorage.length)
             let textView = currentTextView() ?? (scrollView1?.documentView as? NSTextView)
@@ -809,8 +835,9 @@ extension EditorWindowController {
             // textStorage を置換
             textStorage.setAttributedString(renderedAttr)
 
-            // 編集ロック
-            performSetPreventEditing(editable: false)
+            // 編集ロック（performToggleRichText の Undo グループに含めるため
+            // 独立した Undo には積まない）
+            performSetPreventEditing(editable: false, registerUndo: false)
 
             // リモート画像を非同期に読み込んでからキャッシュ済みで再パースし直す
             // （readMarkdownDocument 経由の初回オープンと同じ後処理）
@@ -852,17 +879,19 @@ extension EditorWindowController {
             document.presetData?.format.richText = true
         }
 
-        // Undoアクション名を設定
-        let actionName: String
-        if undoManager.isUndoing != isRich {
-            // Undo中なら逆のアクション名
-            actionName = "Make Plain Text".localized
-        } else {
-            actionName = "Make Rich Text".localized
-        }
-        undoManager.setActionName(actionName)
+        // Undoアクション名を設定（md アンロックは Undo を登録していないので不要）
+        if !isMdUnlock {
+            let actionName: String
+            if undoManager.isUndoing != isRich {
+                // Undo中なら逆のアクション名
+                actionName = "Make Plain Text".localized
+            } else {
+                actionName = "Make Rich Text".localized
+            }
+            undoManager.setActionName(actionName)
 
-        undoManager.endUndoGrouping()
+            undoManager.endUndoGrouping()
+        }
 
         // ファイルタイプを更新
         // 通常はテキストタイプが変わるため fileURL をクリアして名称未設定にする。
@@ -889,7 +918,11 @@ extension EditorWindowController {
         // テキストビューを再構築してUIを完全に更新
         setupTextViews(with: textStorage)
 
-        document.presetDataEdited = true
+        // md アンロックは「編集済みにしない」ため presetDataEdited を立てない。
+        // 他の切替 (Make Plain/Rich, plain→rich md) は従来通り編集済みにする。
+        if !isMdUnlock {
+            document.presetDataEdited = true
+        }
     }
 
     /// テキストビューのリッチテキスト関連プロパティを更新する
