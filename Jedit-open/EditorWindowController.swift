@@ -1719,8 +1719,15 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                   let currentStorage = self.textDocument?.textStorage,
                   self.window != nil else { return }
             guard self.lastFixedListRenderingStorage !== currentStorage else { return }
+            let lengthBefore = currentStorage.length
             self.fixTextListRenderingIfNeeded(in: currentStorage)
             self.lastFixedListRenderingStorage = currentStorage
+
+            // ラウンドトリップでリストマーカーが挿入され文字数が変わった場合、
+            // read() 中に貼ったブックマークのアンカーはずれている。貼り直す。
+            if currentStorage.length != lengthBefore {
+                self.textDocument?.reapplyAnchorAttributesAfterListFix()
+            }
         }
     }
 
@@ -1852,13 +1859,40 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             savedSizes.append(Self.attachmentDisplaySize(attachment))
         }
 
-        // 範囲内のアンカー属性を相対オフセットで退避
-        var savedAnchors: [(offset: Int, length: Int, uuid: String)] = []
+        // ラウンドトリップではリストマーカー (\t•\t) の文字数が段落ごとに増減しうるため、
+        // 単純な「範囲先頭からの相対オフセット」で属性を退避すると復元位置がずれる。
+        // 段落番号 + 本文先頭 (マーカー後) からのオフセットで持つ。
+        let oldLayout = Self.paragraphMarkerLayout(in: textStorage, range: targetRange)
+
+        // 範囲内のアンカー属性を退避。
+        // ブックマークのアンカーは段落全体（マーカー含む）に付くため、
+        // 長さもマーカー長の増減で変わる。始点・終点の両方を段落基準で持つ。
+        var savedAnchors: [(start: ParagraphAnchoredOffset, end: ParagraphAnchoredOffset, uuid: String)] = []
         textStorage.enumerateAttribute(.anchor, in: targetRange, options: []) { value, attrRange, _ in
             if let uuid = value as? String {
-                savedAnchors.append((attrRange.location - targetRange.location, attrRange.length, uuid))
+                let s = Self.anchoredOffset(for: attrRange.location - targetRange.location, in: oldLayout)
+                let e = Self.anchoredOffset(for: NSMaxRange(attrRange) - targetRange.location, in: oldLayout)
+                savedAnchors.append((s, e, uuid))
             }
         }
+
+        #if JEDIT_PRO
+        // ルビ・傍点属性を退避。
+        // RTF/RTFD のシリアライズはこれらのカスタム属性を保存しないため、
+        // 退避しないとリスト段落に付けたルビ・傍点がラウンドトリップで消える。
+        // （記法文字は読み込み時に既に除去済みなので、消えると復元手段がない）
+        var savedRubyBouten: [(anchor: ParagraphAnchoredOffset, length: Int,
+                               key: NSAttributedString.Key, value: Any)] = []
+        for key in [AozoraRubyParser.rubyAnnotationKey,
+                    AozoraBoutenParser.boutenAttributeKey,
+                    AozoraBoutenParser.boutenLeftAttributeKey] {
+            textStorage.enumerateAttribute(key, in: targetRange, options: []) { value, attrRange, _ in
+                guard let value = value else { return }
+                let a = Self.anchoredOffset(for: attrRange.location - targetRange.location, in: oldLayout)
+                savedRubyBouten.append((a, attrRange.length, key, value))
+            }
+        }
+        #endif
 
         // 選択範囲・スクロール位置を退避（ラウンドトリップで caret が末尾に飛ぶ）。
         // 初回ロード経路 (restoreSelection=false) では余分な setSelectedRange を
@@ -1899,17 +1933,38 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             restoreAttachmentSizesInOrder(savedSizes, in: newRange, textStorage: textStorage)
         }
 
+        // ラウンドトリップ後の段落・マーカー構成（退避した位置を写す先）
+        let newLayout = Self.paragraphMarkerLayout(in: textStorage, range: newRange)
+
         // アンカー属性を復元
         if !savedAnchors.isEmpty {
             textStorage.beginEditing()
             for anchor in savedAnchors {
-                let r = NSRange(location: newRange.location + anchor.offset, length: anchor.length)
+                guard let start = Self.resolveOffset(anchor.start, in: newLayout),
+                      let end = Self.resolveOffset(anchor.end, in: newLayout),
+                      end > start else { continue }
+                let r = NSRange(location: newRange.location + start, length: end - start)
                 if r.location >= 0, r.location + r.length <= textStorage.length {
                     textStorage.addAttribute(.anchor, value: anchor.uuid, range: r)
                 }
             }
             textStorage.endEditing()
         }
+
+        #if JEDIT_PRO
+        // ルビ・傍点属性を復元
+        if !savedRubyBouten.isEmpty {
+            textStorage.beginEditing()
+            for entry in savedRubyBouten {
+                guard let offset = Self.resolveOffset(entry.anchor, in: newLayout) else { continue }
+                let r = NSRange(location: newRange.location + offset, length: entry.length)
+                if r.location >= 0, r.location + r.length <= textStorage.length {
+                    textStorage.addAttribute(entry.key, value: entry.value, range: r)
+                }
+            }
+            textStorage.endEditing()
+        }
+        #endif
 
         // 選択範囲・スクロール位置を復元（clamp）。restoreSelection=false の
         // ロード経路では何もしない（上記理由によるクラッシュ回避）。
@@ -1930,6 +1985,89 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 textView2.scrollToVisible(savedVisible2)
             }
         }
+    }
+
+    // MARK: - リストラウンドトリップ用の位置マッピング
+
+    /// ラウンドトリップを跨いで属性位置を保持するための座標。
+    /// 「範囲内の何段落目の、どこから何文字目か」で表す。
+    ///
+    /// 基準はマーカーの前後どちらを指していたかで変える:
+    /// - マーカー内・段落先頭 (ブックマークのアンカーは段落全体に付くのでこちら)
+    ///   → 段落先頭基準。マーカー長が変わってもマーカーの内側に留まる。
+    /// - 本文中 (ルビ・傍点はこちら)
+    ///   → 本文先頭 (マーカーの直後) 基準。マーカー長の増減に影響されない。
+    struct ParagraphAnchoredOffset {
+        let paragraphIndex: Int
+        let offset: Int
+        /// true = 段落先頭基準、false = 本文先頭基準
+        let fromParagraphStart: Bool
+    }
+
+    /// 範囲内の各段落について「範囲先頭からの開始位置」と「リストマーカーの文字数」を返す。
+    /// マーカーは normalizeListMarkerAttributes と同じ `\t + 任意 + \t` パターンで判定する。
+    private static func paragraphMarkerLayout(in textStorage: NSTextStorage,
+                                              range: NSRange) -> [(start: Int, markerLength: Int)] {
+        let ns = textStorage.string as NSString
+        let docLength = ns.length
+        let loc = min(max(range.location, 0), docLength)
+        let len = min(range.length, docLength - loc)
+        guard len > 0 else { return [] }
+
+        var layout: [(start: Int, markerLength: Int)] = []
+        var pos = loc
+        while pos < loc + len {
+            let paraRange = ns.paragraphRange(for: NSRange(location: pos, length: 0))
+            let text = ns.substring(with: paraRange)
+
+            // 先頭が \t で、2 つ目の \t が見つかればそこまでがマーカー
+            var markerLength = 0
+            if text.hasPrefix("\t"),
+               let second = text.dropFirst().firstIndex(of: "\t") {
+                markerLength = text.distance(from: text.startIndex, to: second) + 1
+            }
+
+            layout.append((paraRange.location - loc, markerLength))
+            pos = paraRange.location + max(paraRange.length, 1)
+        }
+        return layout
+    }
+
+    /// 範囲先頭からの絶対オフセットを、段落基準の座標へ変換する。
+    private static func anchoredOffset(for offset: Int,
+                                       in layout: [(start: Int, markerLength: Int)]) -> ParagraphAnchoredOffset {
+        // offset を含む段落 = start が offset 以下である最後の段落
+        var index = 0
+        for (i, para) in layout.enumerated() where para.start <= offset {
+            index = i
+        }
+        guard index < layout.count else {
+            return ParagraphAnchoredOffset(paragraphIndex: 0, offset: offset, fromParagraphStart: true)
+        }
+        let para = layout[index]
+        let bodyStart = para.start + para.markerLength
+        if offset <= bodyStart {
+            // 段落先頭〜マーカー内。段落先頭基準で保持する。
+            return ParagraphAnchoredOffset(paragraphIndex: index,
+                                           offset: offset - para.start,
+                                           fromParagraphStart: true)
+        }
+        return ParagraphAnchoredOffset(paragraphIndex: index,
+                                       offset: offset - bodyStart,
+                                       fromParagraphStart: false)
+    }
+
+    /// 段落基準の座標を、新しい範囲先頭からの絶対オフセットへ戻す。
+    /// 段落数が変わっていて対応段落が無い場合は nil（= 復元をあきらめる）。
+    private static func resolveOffset(_ anchor: ParagraphAnchoredOffset,
+                                      in layout: [(start: Int, markerLength: Int)]) -> Int? {
+        guard anchor.paragraphIndex >= 0, anchor.paragraphIndex < layout.count else { return nil }
+        let para = layout[anchor.paragraphIndex]
+        if anchor.fromParagraphStart {
+            // マーカー長が縮んだ場合に本文へ食い込まないよう clamp
+            return para.start + min(anchor.offset, para.markerLength)
+        }
+        return para.start + para.markerLength + anchor.offset
     }
 
     /// 添付の現在の表示サイズを求める（bounds 優先 → セル cellSize → 画像本来サイズ）。

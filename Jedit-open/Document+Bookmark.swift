@@ -545,6 +545,24 @@ extension Document {
         }
     }
 
+    /// ブックマークのアンカー属性を、現在の textStorage に対して貼り直す。
+    ///
+    /// ブックマークの range は「編集中 textStorage」の座標系、つまりリストマーカー
+    /// (`\t•\t`) を含む状態で保存されている。しかし RTF/RTFD の読み込み直後は
+    /// マーカー文字がまだ存在せず (fixTextListRenderingIfNeeded のラウンドトリップで
+    /// 初めて挿入される)、read() の中で復元したアンカーはリスト段落 1 つにつき
+    /// マーカー長ぶん右へずれる (＝リストの後ろほど大きくずれる)。
+    ///
+    /// そのためマーカー挿入が終わった時点でもう一度貼り直す。
+    func reapplyAnchorAttributesAfterListFix() {
+        guard !rootBookmark.childBookmarks.isEmpty else { return }
+
+        textStorage.beginEditing()
+        textStorage.removeAttribute(.anchor, range: NSRange(location: 0, length: textStorage.length))
+        applyAnchorAttributesFromBookmarks(rootBookmark)
+        textStorage.endEditing()
+    }
+
     // MARK: - Show Bookmark Panel
 
     /// ブックマークパネルを表示する（メニューアクションから呼び出される）。

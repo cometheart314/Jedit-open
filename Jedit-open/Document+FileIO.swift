@@ -355,7 +355,15 @@ extension Document {
                         // マーカー後にテキストがある場合のみ処理
                         if textStart < NSMaxRange(paragraphRange) {
                             let markerRange = NSRange(location: paragraphRange.location, length: markerLength)
-                            let textAttrs = textStorage.attributes(at: UInt(textStart), effectiveRange: nil)
+                            var textAttrs = textStorage.attributes(at: UInt(textStart), effectiveRange: nil)
+                            #if JEDIT_PRO
+                            // 本文先頭にルビ・傍点が付いている場合、それをリストマーカー
+                            // (\t•\t) へコピーするとマーカーにもルビが描かれ、保存時には
+                            // マーカーを囲む《》記法まで書き出されてしまう。
+                            textAttrs.removeValue(forKey: AozoraRubyParser.rubyAnnotationKey)
+                            textAttrs.removeValue(forKey: AozoraBoutenParser.boutenAttributeKey)
+                            textAttrs.removeValue(forKey: AozoraBoutenParser.boutenLeftAttributeKey)
+                            #endif
                             textStorage.setAttributes(textAttrs, range: markerRange)
                         }
                     }
