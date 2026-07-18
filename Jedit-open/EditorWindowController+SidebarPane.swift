@@ -191,7 +191,9 @@ extension EditorWindowController {
                                           transientKey: transientKey(),
                                           providerIdentifier: providerIdentifier)
 
-        updateSidebarContainerWidth()
+        // ユーザー操作による切替なので、サイドバー幅の分だけウィンドウも
+        // 広げる/狭めて本文ビューの幅を保つ
+        updateSidebarContainerWidth(adjustWindowWidth: true)
         NotificationCenter.default.post(
             name: Self.sidebarPaneVisibilityDidChangeNotification,
             object: self
@@ -201,11 +203,54 @@ extension EditorWindowController {
     /// 設置済みプロバイダーのうち少なくとも 1 つでも表示なら sidebar を広げる。
     /// 完全に非表示の時はコンテナごと isHidden=true にして、右端の境界線も
     /// エディタ領域に染み出さないようにする。
-    private func updateSidebarContainerWidth() {
+    ///
+    /// - Parameter adjustWindowWidth: サイドバーの増減分だけウィンドウ幅も
+    ///   変更するか。ユーザー操作によるトグル時は true にして、本文ビューの
+    ///   幅が変わらないようにする。起動時の状態復元では false
+    ///   (保存済みウィンドウフレームは既にサイドバー込みのため)。
+    private func updateSidebarContainerWidth(adjustWindowWidth: Bool = false) {
         guard let widthConstraint = sidebarPaneWidthConstraint else { return }
         let anyVisible = sidebarPaneViews.values.contains { !$0.isHidden }
-        widthConstraint.constant = anyVisible ? Self.persistedSidebarPaneWidth : 0
+        let oldWidth = widthConstraint.constant
+        let newWidth = anyVisible ? Self.persistedSidebarPaneWidth : 0
+
+        // 制約を先に更新してからウィンドウをリサイズする。setFrame(display:) の
+        // レイアウト時点で新しい制約と新しいフレームが揃っているため、
+        // 本文が一瞬狭くなるようなちらつきが起きない。
+        widthConstraint.constant = newWidth
         sidebarPaneContainer?.isHidden = !anyVisible
+
+        if adjustWindowWidth {
+            resizeWindowForSidebarWidthChange(delta: newWidth - oldWidth)
+        }
+    }
+
+    /// サイドバーの幅変化分だけウィンドウ幅を増減させ、本文ビューの幅を保つ。
+    ///
+    /// サイドバーは左端にあるため、ウィンドウを左方向へ伸縮させる
+    /// (origin.x を -delta) ことで、右側の本文ビューが画面上で動かないようにする。
+    private func resizeWindowForSidebarWidthChange(delta: CGFloat) {
+        guard delta != 0, let window = window else { return }
+        // フルスクリーンでは横幅を変えられない (変えるとレイアウトが壊れる)
+        guard !window.styleMask.contains(.fullScreen) else { return }
+
+        var frame = window.frame
+        frame.origin.x -= delta
+        frame.size.width += delta
+
+        // 画面外へはみ出す場合は可視領域に収める
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            if frame.width > visible.width {
+                frame.size.width = visible.width
+            }
+            if frame.minX < visible.minX {
+                frame.origin.x = visible.minX
+            } else if frame.maxX > visible.maxX {
+                frame.origin.x = visible.maxX - frame.width
+            }
+        }
+
+        window.setFrame(frame, display: true)
     }
 
     /// ドラッグハンドルの移動量に応じて sidebar 幅を更新する。永続化はドラッグ終了時。
@@ -229,6 +274,8 @@ extension EditorWindowController {
             )
             view.isHidden = !visible
         }
+        // 復元時はウィンドウ幅を変えない。保存済みフレームはサイドバー表示時の
+        // 幅を含んでいるため、ここで広げると開くたびに横に伸びてしまう。
         updateSidebarContainerWidth()
     }
 
