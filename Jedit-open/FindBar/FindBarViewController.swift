@@ -260,6 +260,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             updateCurrentMatchIndex(for: range)
         } else {
             NSSound.beep()
+            revealCurrentMatch(in: textView)
             updateMatchCountLabel()
         }
     }
@@ -278,8 +279,22 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             updateCurrentMatchIndex(for: range)
         } else {
             NSSound.beep()
+            revealCurrentMatch(in: textView)
             updateMatchCountLabel()
         }
+    }
+
+    /// 次 (前) のマッチが見つからなかったときに、現在のマッチを画面内に戻す。
+    /// ヒットが 1 件だけでラップアラウンドが無効な場合、そのマッチが選択済みだと
+    /// findNext/findPrevious は nil を返す。手動スクロールでヒット箇所を画面外に
+    /// 追いやった状態でジャンプ操作をしても何も起きないように見えるため、
+    /// 選択は変えずに表示位置だけ復帰させる。
+    private func revealCurrentMatch(in textView: NSTextView) {
+        let length = textView.textStorage?.length ?? 0
+        guard let currentRange = currentResult.currentRange,
+              currentRange.location + currentRange.length <= length else { return }
+        textView.scrollRangeToVisible(currentRange)
+        textView.showFindIndicator(for: currentRange)
     }
 
     @objc private func replaceOne(_ sender: Any?) {
