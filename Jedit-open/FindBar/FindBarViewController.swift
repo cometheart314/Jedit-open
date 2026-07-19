@@ -90,6 +90,17 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
     private var textStorageObserver: Any?
 
+    // MARK: - Incremental Search Debounce
+
+    /// この文字数を超える書類では、1 キーストロークごとの検索を遅延させてまとめる。
+    /// performIncrementalSearch() は全文走査に加えて全マッチへ temporary attribute を
+    /// 付け直すため、コストはマッチ数に比例する。検索語が 1 文字のときにマッチ数が
+    /// 最大になり、まさに入力し始めが最も重くなる。
+    private static let incrementalSearchDebounceThreshold = 100_000
+    private static let incrementalSearchDebounceDelay: TimeInterval = 0.2
+
+    private var pendingIncrementalSearch: DispatchWorkItem?
+
     // MARK: - Lifecycle
 
     override func loadView() {
@@ -132,6 +143,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     }
 
     deinit {
+        pendingIncrementalSearch?.cancel()
         if let observer = textStorageObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -668,7 +680,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
         if field === searchField {
             updateSearchFieldAppearance()
-            performIncrementalSearch()
+            scheduleIncrementalSearch()
         } else if field === replaceField {
             if findEngine.options.useRegex {
                 applyRegexSyntaxColoring(to: replaceField, isReplacement: true)
@@ -802,7 +814,31 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
     // MARK: - Private: Incremental Search
 
+    /// 検索フィールドへの入力に応じてインクリメンタル検索を行う。
+    /// 大きな書類では連続入力をまとめてから 1 回だけ走らせる。通常サイズの
+    /// 書類では従来どおり即時実行し、体感の応答性を変えない。
+    private func scheduleIncrementalSearch() {
+        let length = delegate?.findBarCurrentTextView()?.textStorage?.length ?? 0
+        guard length > Self.incrementalSearchDebounceThreshold else {
+            performIncrementalSearch()
+            return
+        }
+
+        pendingIncrementalSearch?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.performIncrementalSearch()
+        }
+        pendingIncrementalSearch = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.incrementalSearchDebounceDelay,
+                                      execute: work)
+    }
+
     private func performIncrementalSearch() {
+        // オプション変更や Find Next など、デバウンスを経由しない経路から
+        // 呼ばれた場合に、保留中の検索が後から二重に走らないようにする。
+        pendingIncrementalSearch?.cancel()
+        pendingIncrementalSearch = nil
+
         let searchText = searchField.stringValue
         findEngine.searchText = searchText
 
@@ -824,7 +860,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
         guard let textView = delegate?.findBarCurrentTextView() else { return }
 
-        let matches = findEngine.findAllMatches(in: textView.string)
+        let matches = findEngine.findAllMatches(in: textView.string as NSString)
 
         if matches.isEmpty {
             highlightManager.clearAllHighlights()

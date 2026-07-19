@@ -62,15 +62,16 @@ class FindEngine {
     // MARK: - Find All Matches
 
     /// 全マッチ範囲を返す
-    func findAllMatches(in text: String) -> [NSRange] {
+    /// NSString を直接受け取る。呼び出し側で 1 度だけブリッジすることで、
+    /// 大きな書類でのインクリメンタル検索時に String ↔ NSString の
+    /// 往復が毎回発生するのを避ける。
+    func findAllMatches(in text: NSString) -> [NSRange] {
         guard !searchText.isEmpty else { return [] }
 
-        let nsText = text as NSString
-
         if options.useRegex || options.wholeWord {
-            return findAllWithRegex(in: nsText)
+            return findAllWithRegex(in: text)
         } else {
-            return findAllWithString(in: nsText)
+            return findAllWithString(in: text)
         }
     }
 
@@ -153,8 +154,7 @@ class FindEngine {
 
     /// 全マッチを置換し、置換数を返す。textView 経由で Undo 対応。
     func replaceAll(in textView: NSTextView) -> Int {
-        let text = textView.string
-        let matches = findAllMatches(in: text)
+        let matches = findAllMatches(in: textView.string as NSString)
         guard !matches.isEmpty else { return 0 }
 
         // 置換前のカーソル位置を保存
