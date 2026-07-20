@@ -164,6 +164,11 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         performIncrementalSearch()
     }
 
+    /// 「選択部分を置換に使用」用: 置換フィールドに文字列を設定する。
+    func setReplaceText(_ text: String) {
+        replaceField.stringValue = text
+    }
+
     /// Help 検索用: 大文字小文字を区別せず、正規表現オフでテキストを設定して検索
     func setSearchTextCaseInsensitive(_ text: String) {
         findEngine.options.caseSensitive = false

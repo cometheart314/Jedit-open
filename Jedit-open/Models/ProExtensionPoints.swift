@@ -53,12 +53,20 @@ protocol EditorFeatureProvider {
     /// その場合 Open 側は super.keyDown を呼ばずに終わる。
     /// 既定実装は false (= 何もしない)。
     func handleTextViewKeyDown(_ event: NSEvent, in textView: NSTextView) -> Bool
+    /// 「選択部分を検索に使用」実行時に呼ばれる。Pro のマルチファイル検索パネルの
+    /// 検索フィールドにも選択文字列を反映するための拡張点。既定は何もしない。
+    func useSelectionForFind(_ text: String)
+    /// 「選択部分を置換に使用」実行時に呼ばれる。Pro のマルチファイル検索パネルの
+    /// 置換フィールドにも選択文字列を反映するための拡張点。既定は何もしない。
+    func useSelectionForReplace(_ text: String)
 }
 
 extension EditorFeatureProvider {
     func handleTextViewKeyDown(_ event: NSEvent, in textView: NSTextView) -> Bool {
         return false
     }
+    func useSelectionForFind(_ text: String) {}
+    func useSelectionForReplace(_ text: String) {}
 }
 
 /// Pro版で追加のドキュメント機能を提供するプロトコル

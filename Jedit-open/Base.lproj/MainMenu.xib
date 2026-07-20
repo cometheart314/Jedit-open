@@ -1037,6 +1037,12 @@
                                     <action selector="useSelectionForFind:" target="-1" id="U76-nv-p5D"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Use Selection for Replace" keyEquivalent="e" identifier="menu.find.useSelectionReplace" id="usr-mi-001">
+                                <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
+                                <connections>
+                                    <action selector="useSelectionForReplace:" target="-1" id="usr-ac-001"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Jump to Selection" keyEquivalent="j" identifier="menu.find.jumpToSelection" id="S0p-oC-mLd">
                                 <connections>
                                     <action selector="centerSelectionInVisibleArea:" target="-1" id="IOG-6D-g5B"/>

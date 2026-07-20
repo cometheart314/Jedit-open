@@ -98,6 +98,24 @@ extension EditorWindowController {
         if let findBar = findBarViewController, findBar.view.superview != nil {
             findBar.setSearchText(selectedText)
         }
+
+        // Pro 版のマルチファイル検索パネルの検索フィールドにも反映
+        FeatureProviderRegistry.shared.editorProvider?.useSelectionForFind(selectedText)
+    }
+
+    @objc func useSelectionForReplace(_ sender: Any?) {
+        guard let textView = currentTextView() else { return }
+        let selectedRange = textView.selectedRange()
+        guard selectedRange.length > 0 else { return }
+
+        let selectedText = (textView.string as NSString).substring(with: selectedRange)
+
+        if let findBar = findBarViewController, findBar.view.superview != nil {
+            findBar.setReplaceText(selectedText)
+        }
+
+        // Pro 版のマルチファイル検索パネルの置換フィールドにも反映
+        FeatureProviderRegistry.shared.editorProvider?.useSelectionForReplace(selectedText)
     }
 
     internal func presentFindBar(replaceMode: Bool) {
