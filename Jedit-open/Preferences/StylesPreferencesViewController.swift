@@ -179,6 +179,7 @@ class StylesPreferencesViewController: NSViewController {
         scrollView = NSScrollView(frame: NSRect(x: 0, y: 32, width: 184, height: 468))
         scrollView.autoresizingMask = [.width, .height]
         scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
         scrollView.borderType = .bezelBorder
 
         tableView = NSTableView(frame: scrollView.bounds)
@@ -1400,20 +1401,35 @@ extension StylesPreferencesViewController: NSTableViewDelegate {
         var cellView = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
 
         if cellView == nil {
-            cellView = NSTableCellView(frame: NSRect(x: 0, y: 0, width: 180, height: 24))
-            cellView?.identifier = identifier
+            let cell = NSTableCellView(frame: NSRect(x: 0, y: 0, width: 180, height: 24))
+            cell.identifier = identifier
 
+            // Auto Layout でラベルをセルの実寸に追従させる。フレーム直指定だと、
+            // レガシー(常時表示)スクロールバーで可視幅が縦スクローラー分だけ狭まった
+            // 環境で、スタイル名がスクローラーの下へはみ出して「…」省略されずに
+            // 途中で切れる。また centerY 固定にしないと全角グリフの上端が欠ける。
             let textField = NSTextField(labelWithString: "")
-            textField.frame = NSRect(x: 4, y: 2, width: 172, height: 20)
+            textField.translatesAutoresizingMaskIntoConstraints = false
             textField.font = .systemFont(ofSize: 13)
             textField.lineBreakMode = .byTruncatingTail
-            cellView?.addSubview(textField)
-            cellView?.textField = textField
+            textField.cell?.lineBreakMode = .byTruncatingTail
+            textField.cell?.truncatesLastVisibleLine = true
+            // 長い名前は切れるので、ホバーで全体を確認できるようにする。
+            textField.allowsExpansionToolTips = true
+            cell.addSubview(textField)
+            cell.textField = textField
+            NSLayoutConstraint.activate([
+                textField.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+                textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            ])
+            cellView = cell
         }
 
         let style = styleManager.styles[row]
         cellView?.textField?.stringValue = style.displayName
         cellView?.textField?.textColor = style.isBuiltIn ? .secondaryLabelColor : .labelColor
+        cellView?.textField?.toolTip = style.displayName
 
         return cellView
     }
