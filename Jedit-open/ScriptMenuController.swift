@@ -141,7 +141,9 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
             keyEquivalent: ""
         )
         let dictSubmenu = NSMenu(title: "Open Script Dictionaries")
-        dictSubmenu.addItem(createDictionaryMenuItem(title: "Jedit", tag: 0))
+        // 自アプリの項目名は実行中のバンドルから取る。Jedit Pro では "Jedit Pro" になり、
+        // この項目が実際に開く辞書 (Bundle.main.bundleURL) と表示が食い違わない。
+        dictSubmenu.addItem(createDictionaryMenuItem(title: Self.runningAppName, tag: 0))
         dictSubmenu.addItem(createDictionaryMenuItem(title: "Standard Additions", tag: 1))
         dictSubmenu.addItem(createDictionaryMenuItem(title: "Finder", tag: 2))
         dictItem.submenu = dictSubmenu
@@ -231,6 +233,21 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
         }
 
         return items
+    }
+
+    /// 実行中のアプリの表示名。Jedit なら "Jedit"、Jedit Pro なら "Jedit Pro"。
+    /// ローカライズ済みの Info.plist を優先し、無ければ通常の Info.plist を見る。
+    private static var runningAppName: String {
+        func infoString(_ key: String) -> String? {
+            if let s = Bundle.main.localizedInfoDictionary?[key] as? String, !s.isEmpty {
+                return s
+            }
+            if let s = Bundle.main.object(forInfoDictionaryKey: key) as? String, !s.isEmpty {
+                return s
+            }
+            return nil
+        }
+        return infoString("CFBundleDisplayName") ?? infoString("CFBundleName") ?? "Jedit"
     }
 
     /// Open Script Dictionaries サブメニュー項目を作成
@@ -573,7 +590,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
         let appURL: URL?
 
         switch sender.tag {
-        case 0: // Jedit
+        case 0: // 実行中のアプリ自身 (Jedit / Jedit Pro)
             appURL = Bundle.main.bundleURL
         case 1: // Standard Additions
             // Standard Additions は /System/Library/ScriptingAdditions/StandardAdditions.osax
