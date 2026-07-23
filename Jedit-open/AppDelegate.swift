@@ -1458,12 +1458,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Help > Jedit Support Page メニューアクション
-    /// ユーザーの言語設定に応じた Jedit サポートページを開く
+    /// ユーザーの言語設定に応じたサポートページを開く。
+    /// Pro では Jedit Pro 専用のサポートページ (Jedit-Pro-docs) を開く。
+    /// メニュー項目のタイトルも Pro 側で "Jedit Pro サポートページ" に差し替えている
+    /// (ProFeatureRegistration.swift の rebrandAppMenuForPro を参照)。
     @IBAction func openJeditSupportPage(_ sender: Any?) {
         let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? false
+        #if JEDIT_PRO
+        let urlString = isJapanese
+            ? "https://cometheart314.github.io/Jedit-Pro-docs/ja/"
+            : "https://cometheart314.github.io/Jedit-Pro-docs/en/"
+        #else
         let urlString = isJapanese
             ? "https://cometheart314.github.io/Jedit-open/ja/"
             : "https://cometheart314.github.io/Jedit-open/en/"
+        #endif
         if let url = URL(string: urlString) {
             NSWorkspace.shared.open(url)
         }
