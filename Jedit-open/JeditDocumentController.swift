@@ -57,6 +57,13 @@ class JeditDocumentController: NSDocumentController {
     override func addDocument(_ document: NSDocument) {
         super.addDocument(document)
         NotificationCenter.default.post(name: .jeditDocumentsListChanged, object: self)
+
+        // ディスク上のファイルから開かれた書類 (fileURL != nil) を Pro 版に通知する。
+        // 新規空書類 (untitled) は fileURL == nil なので除外される。
+        // ここは「開くたび 1 回・メインスレッド・read 完了後」を満たす唯一の地点。
+        if document.fileURL != nil {
+            FeatureProviderRegistry.shared.documentProvider?.documentDidOpen(document)
+        }
     }
 
     override func removeDocument(_ document: NSDocument) {

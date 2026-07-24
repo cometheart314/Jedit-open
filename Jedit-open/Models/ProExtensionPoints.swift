@@ -75,6 +75,15 @@ protocol DocumentFeatureProvider {
     func additionalDocumentTypes() -> [String]
     /// 追加のエクスポートフォーマット
     func additionalExportFormats() -> [String]
+    /// ディスク上のファイルから書類が開かれた直後に、書類 1 つにつき 1 回だけ呼ばれる。
+    /// `addDocument(_:)` から `fileURL != nil` の時だけ呼び出されるため、
+    /// 新規空書類 (untitled) や既に開いている書類の再前面化では呼ばれない。
+    /// Pro 版でライセンス期限切れ時の告知などに使う。既定は no-op。
+    func documentDidOpen(_ document: NSDocument)
+}
+
+extension DocumentFeatureProvider {
+    func documentDidOpen(_ document: NSDocument) {}
 }
 
 /// エディタウィンドウのサイドバー（split view 左ペイン）に
