@@ -88,9 +88,13 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
 
         // パネルのタイトルを設定
         documentInfoPanel?.title = "Document Info"
-        // NSPanel (utility) はデフォルトで floating level + hidesOnDeactivate
         // becomesKeyOnlyIfNeeded により、ドキュメントウィンドウのフォーカスを奪わない
         documentInfoPanel?.becomesKeyOnlyIfNeeded = true
+        // NSPanel (utility) は floating level なので、放置すると他アプリが前面の時も
+        // このパネルだけ最前面に残ってしまう。自アプリがアクティブな時だけ floating にし、
+        // 非アクティブ時は normal に下げて他アプリのウィンドウの背面に回す
+        // （applicationDid{Become,Resign}Active で切替。BookmarkPanel と同じ方式）
+        documentInfoPanel?.level = NSApp.isActive ? .floating : .normal
 
         // ポップアップが開く瞬間に変換不能エンコーディングを disable するクロージャを設定
         encodingPopUpButton?.textForValidation = { [weak self] in
@@ -106,6 +110,20 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
             self,
             selector: #selector(statisticsDidChange(_:)),
             name: Document.statisticsDidChangeNotification,
+            object: nil
+        )
+
+        // アプリのアクティブ状態に応じてパネルのウィンドウレベルを切り替える
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidBecomeActive(_:)),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidResignActive(_:)),
+            name: NSApplication.didResignActiveNotification,
             object: nil
         )
 
@@ -433,6 +451,17 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
            notifiedDocument === currentDoc {
             infoTableView?.reloadData()
         }
+    }
+
+    /// 自アプリがアクティブになった時にパネルを再び書類ウィンドウより上に出す
+    @objc private func applicationDidBecomeActive(_ notification: Notification) {
+        documentInfoPanel?.level = .floating
+    }
+
+    /// 自アプリが非アクティブになった時にパネルを通常レベルに下げ、
+    /// 他アプリのウィンドウの背面に回るようにする
+    @objc private func applicationDidResignActive(_ notification: Notification) {
+        documentInfoPanel?.level = .normal
     }
 
     // MARK: - NSTableViewDataSource

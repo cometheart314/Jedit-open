@@ -222,7 +222,11 @@ class StyleInfoPanelController: NSObject {
         panel.title = "Style Info".localized
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.level = .floating
+        // utility パネルを floating に置いたままにすると、他アプリが前面の時も
+        // このパネルだけ最前面に残ってしまう。自アプリがアクティブな時だけ floating にし、
+        // 非アクティブ時は normal に下げて他アプリのウィンドウの背面に回す
+        // （applicationDid{Become,Resign}Active で切替）
+        panel.level = NSApp.isActive ? .floating : .normal
         panel.minSize = NSSize(width: 380, height: 300)
         panel.maxSize = NSSize(width: 380, height: 2000)
         panel.backgroundColor = NSColor(name: nil, dynamicProvider: { appearance in
@@ -836,6 +840,30 @@ class StyleInfoPanelController: NSObject {
             name: NSWindow.willCloseNotification,
             object: NSColorPanel.shared
         )
+        // アプリのアクティブ状態に応じてパネルのウィンドウレベルを切り替える
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidBecomeActive(_:)),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidResignActive(_:)),
+            name: NSApplication.didResignActiveNotification,
+            object: nil
+        )
+    }
+
+    /// 自アプリがアクティブになった時にパネルを再び書類ウィンドウより上に出す
+    @objc private func applicationDidBecomeActive(_ notification: Notification) {
+        panel?.level = .floating
+    }
+
+    /// 自アプリが非アクティブになった時にパネルを通常レベルに下げ、
+    /// 他アプリのウィンドウの背面に回るようにする
+    @objc private func applicationDidResignActive(_ notification: Notification) {
+        panel?.level = .normal
     }
 
     @objc private func selectionDidChange(_ notification: Notification) {
