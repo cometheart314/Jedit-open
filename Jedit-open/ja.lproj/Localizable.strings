@@ -614,3 +614,17 @@
 "Stop" = "停止";
 "Start Speaking" = "読み上げを開始";
 "Stop Speaking" = "読み上げを停止";
+
+/* Template menu (File menu) */
+"Template" = "テンプレート";
+"No Templates" = "テンプレートなし";
+"Save as Template…" = "テンプレートとして保存…";
+"Save as Template" = "テンプレートとして保存";
+"Open Templates Folder" = "テンプレートフォルダを開く";
+"Enter a name for the template." = "テンプレートの名前を入力してください。";
+"“%@” already exists in the Templates folder." = "“%@”はテンプレートフォルダにすでに存在します。";
+"Replacing it will overwrite the existing template." = "置き換えると既存のテンプレートは上書きされます。";
+"Replace Template" = "置き換える";
+"Could not save the template." = "テンプレートを保存できませんでした。";
+"Could not open the template." = "テンプレートを開けませんでした。";
+"“%@” could not be found." = "“%@”が見つかりませんでした。";

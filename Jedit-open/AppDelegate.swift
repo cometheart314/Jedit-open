@@ -89,6 +89,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // File > New サブメニューを構築
         setupNewDocumentSubmenu()
 
+        // File > Template サブメニューを追加
+        TemplateMenuController.shared.setupMenu()
+
         // Format > Font メニューに Basic Font... 項目を追加
         setupBasicFontMenuItem()
 
