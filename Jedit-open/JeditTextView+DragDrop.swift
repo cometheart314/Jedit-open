@@ -263,6 +263,10 @@ extension JeditTextView {
             smartLanguageSeparation?.processPendingFullSeparation()
         }
 
+        // ドロップされた画像を書類の幅 (縦書きは高さ) に収める
+        let existingAttachments = snapshotImageAttachmentIdentities()
+        defer { fitInsertedImageAttachments(excluding: existingAttachments) }
+
         let pboard = sender.draggingPasteboard
 
         // 矩形（カラム）選択のドロップは列分配で処理する。
@@ -390,11 +394,8 @@ extension JeditTextView {
                     let response = alert.runModal()
 
                     if response == .alertFirstButtonReturn {
-                        document.documentType = .rtfd
-                        document.updateFileTypeFromDocumentType()
-                        document.fileURL = nil
-                        document.autosavedContentsFileURL = nil
-                        NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: document)
+                        // ファイル自体を .rtf → .rtfd に置き換える（新規書類は作らない）
+                        document.convertToRTFD()
                         rtfdUpgradeHandled = true
                         let result = super.performDragOperation(sender)
                         rtfdUpgradeHandled = false
@@ -723,11 +724,8 @@ extension JeditTextView {
 
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            document.documentType = .rtfd
-            document.updateFileTypeFromDocumentType()
-            document.fileURL = nil
-            document.autosavedContentsFileURL = nil
-            NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: document)
+            // ファイル自体を .rtf → .rtfd に置き換える（新規書類は作らない）
+            document.convertToRTFD()
             return true
         }
         return false
@@ -777,6 +775,10 @@ extension JeditTextView {
     override func readSelection(from pboard: NSPasteboard) -> Bool {
         guard !isPlainText else { return false }
 
+        // 挿入された画像を書類の幅 (縦書きは高さ) に収める
+        let existingAttachments = snapshotImageAttachmentIdentities()
+        defer { fitInsertedImageAttachments(excluding: existingAttachments) }
+
         // RTFD昇格
         performUpgradeToRTFD()
 
@@ -810,6 +812,10 @@ extension JeditTextView {
 
     /// ファイルをテキストアタッチメントとして挿入
     func insertFileAsAttachment(_ url: URL, at index: Int) {
+        // 挿入された画像を書類の幅 (縦書きは高さ) に収める
+        let existingAttachments = snapshotImageAttachmentIdentities()
+        defer { fitInsertedImageAttachments(excluding: existingAttachments) }
+
         let attachment = NSTextAttachment()
         let fileWrapper = try? FileWrapper(url: url, options: .immediate)
         attachment.fileWrapper = fileWrapper
@@ -1144,6 +1150,15 @@ extension JeditTextView {
             }
         }
 
+        // 挿入された画像を書類の幅 (縦書きは高さ) に収める。RTFD 昇格シート経由の
+        // 非同期挿入では完了クロージャ側で行う。
+        let existingAttachments = snapshotImageAttachmentIdentities()
+        defer {
+            if !pasteHandledByUpgradeCompletion {
+                fitInsertedImageAttachments(excluding: existingAttachments)
+            }
+        }
+
         // リッチテキスト書類の場合
         if !isPlainText {
             // RTFDデータまたは画像データがある場合はRTFDに昇格してsuperに委譲。
@@ -1166,6 +1181,7 @@ extension JeditTextView {
                     // proceed/キャンセルに関わらず、挿入後（またはキャンセル後）に
                     // ペースト中フラグの解除とペンディング処理を必ず行う。
                     defer {
+                        self.fitInsertedImageAttachments(excluding: existingAttachments)
                         self.smartLanguageSeparation?.isPasting = false
                         self.smartLanguageSeparation?.processPendingFullSeparation()
                         #if JEDIT_PRO
@@ -1219,6 +1235,10 @@ extension JeditTextView {
             smartLanguageSeparation?.isPasting = false
             smartLanguageSeparation?.processPendingFullSeparation()
         }
+
+        // 挿入された画像を書類の幅 (縦書きは高さ) に収める
+        let existingAttachments = snapshotImageAttachmentIdentities()
+        defer { fitInsertedImageAttachments(excluding: existingAttachments) }
 
         let pasteboard = NSPasteboard.general
         if !pasteConvertedRTF(from: pasteboard) {
@@ -1274,6 +1294,10 @@ extension JeditTextView {
 
     /// ドラッグ＆ドロップ時に文字変換を適用
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        // 挿入された画像を書類の幅 (縦書きは高さ) に収める
+        let existingAttachments = snapshotImageAttachmentIdentities()
+        defer { fitInsertedImageAttachments(excluding: existingAttachments) }
+
         // ファイルURLのドロップ: performDragOperationで処理中の場合はパス名挿入を抑制
         // （handleTextFilesDrop → replaceString → readSelectionと再帰的に呼ばれるため）
         if type == NSPasteboard.PasteboardType("NSFilenamesPboardType") ||

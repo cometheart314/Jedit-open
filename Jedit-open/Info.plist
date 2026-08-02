@@ -36,6 +36,11 @@
 			</array>
 			<key>NSDocumentClass</key>
 			<string>$(PRODUCT_MODULE_NAME).Document</string>
+			<!-- RTF に画像を挿入したときに、保存パネルを出さずに同名の .rtfd を
+			     作れるようにするための宣言 (sandbox の関連ファイルアクセス)。
+			     RelatedItemFilePresenter.swift を参照。 -->
+			<key>NSIsRelatedItemType</key>
+			<true/>
 		</dict>
 		<dict>
 			<key>CFBundleTypeIconFile</key>

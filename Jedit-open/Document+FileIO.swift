@@ -25,6 +25,7 @@
 
 import Cocoa
 import UniformTypeIdentifiers
+import os
 
 extension Document {
 
@@ -1776,5 +1777,136 @@ extension Document {
         let rtfSignature: [UInt8] = [0x7B, 0x5C, 0x72, 0x74, 0x66]  // "{\rtf"
         guard data.count >= rtfSignature.count else { return false }
         return data.prefix(rtfSignature.count).elementsEqual(rtfSignature)
+    }
+
+    // MARK: - RTF → RTFD Conversion
+
+    /// RTF 書類を RTFD 書類へ変換する。
+    ///
+    /// 画像・添付を挿入した書類は RTFD で保存する必要があるが、このとき新しい書類を
+    /// 作るのではなく「いま開いている書類のファイルそのもの」を `.rtf` → `.rtfd` へ
+    /// 置き換える (Jedit Ω と同じ挙動)。ウィンドウ・Undo 履歴・ブックマークなどは
+    /// すべてそのまま引き継がれる。
+    ///
+    /// sandbox ではユーザが開いたファイルと同じフォルダに新規ファイルを作る権限が
+    /// ないため、`NSDocument.move(to:)` でまずファイルを改名する。改名はファイル
+    /// 調整 (NSFileCoordinator) を経由し、移動先 URL へのアクセス権も引き継がれる
+    /// ため、その後 RTFD パッケージとして上書き保存できる。改名直後のファイルは
+    /// 中身が RTF のままなので、続けて保存し直してディスク上の状態を整合させる。
+    ///
+    /// - Parameter completion: 変換が完了 (または不要) した場合に true。失敗時は false。
+    func convertToRTFD(completion: ((Bool) -> Void)? = nil) {
+        // すでに RTFD なら何もしない
+        if documentType == .rtfd {
+            completion?(true)
+            return
+        }
+        guard documentType == .rtf else {
+            completion?(false)
+            return
+        }
+
+        documentType = .rtfd
+        updateFileTypeFromDocumentType()
+
+        defer {
+            NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: self)
+            completion?(true)
+        }
+
+        // 未保存書類・すでに .rtfd 拡張子の書類はファイルの置き換えが不要。
+        // (未保存書類は次回の保存で保存パネルが .rtfd 拡張子を提案する)
+        guard let currentURL = fileURL,
+              currentURL.pathExtension.lowercased() != "rtfd" else {
+            return
+        }
+
+        if !replaceFileWithRTFD(at: currentURL) {
+            // 置き換えできなかった場合は、元の RTF ファイルを RTFD パッケージで
+            // 壊してしまわないよう fileURL を切り離し、次回保存時に保存パネルを
+            // 出す従来動作に退避する。
+            fileURL = nil
+            autosavedContentsFileURL = nil
+        }
+    }
+
+    /// ディスク上の `.rtf` ファイルを `.rtfd` パッケージへ置き換える。
+    ///
+    /// sandbox ではユーザが開いたファイルと同じフォルダに新しいファイルを作ることも、
+    /// ファイルを改名することもできない (どちらも 513 で拒否される)。唯一許可されるのが
+    /// 「関連ファイル (related items)」経由のアクセスで、
+    ///
+    ///   1. Info.plist の RTFD 書類タイプに `NSIsRelatedItemType` を宣言する
+    ///   2. 元ファイルを `primaryPresentedItemURL`、新ファイルを `presentedItemURL` とする
+    ///      NSFilePresenter を `addFilePresenter` で登録する
+    ///   3. その presenter を使った NSFileCoordinator の調整下で書き込む
+    ///
+    /// を満たすと「同じ名前で拡張子だけ違うファイル」を作成できる。付与されたアクセス権は
+    /// presenter を登録している間だけ有効なので、書類を閉じるまで保持する (close() で解除)。
+    /// - Returns: 置き換えに成功した場合 true
+    private func replaceFileWithRTFD(at currentURL: URL) -> Bool {
+        let newURL = Document.availableRTFDURL(basedOn: currentURL)
+        let presenter = RelatedItemFilePresenter(primaryItemURL: currentURL, relatedItemURL: newURL)
+        NSFileCoordinator.addFilePresenter(presenter)
+
+        var coordinatorError: NSError?
+        var writeError: Error?
+        NSFileCoordinator(filePresenter: presenter)
+            .coordinate(writingItemAt: newURL, options: [], error: &coordinatorError) { url in
+                do {
+                    let wrapper = try self.fileWrapper(ofType: "com.apple.rtfd")
+                    try wrapper.write(to: url, options: .atomic, originalContentsURL: nil)
+                } catch {
+                    writeError = error
+                }
+            }
+
+        guard coordinatorError == nil, writeError == nil,
+              FileManager.default.fileExists(atPath: newURL.path) else {
+            Logger(subsystem: "jp.co.artman21.Jedit", category: "save")
+                .error("RTFD conversion write failed: \(String(describing: coordinatorError ?? writeError as NSError?), privacy: .public)")
+            // 書きかけのパッケージを残さない
+            try? FileManager.default.removeItem(at: newURL)
+            NSFileCoordinator.removeFilePresenter(presenter)
+            return false
+        }
+
+        // 以降の保存 (Cmd+S・自動保存) でもこの presenter のアクセス権が必要になるため、
+        // 書類が閉じられるまで登録したまま保持する
+        relatedItemPresenter = presenter
+
+        // 中身は新しい .rtfd に引き継がれているので元の .rtf は削除する。
+        // 削除できなくても変換自体は成立しているため続行する (両方残るだけ)。
+        do {
+            try FileManager.default.removeItem(at: currentURL)
+        } catch {
+            Logger(subsystem: "jp.co.artman21.Jedit", category: "save")
+                .error("RTFD conversion could not remove original: \(String(describing: error), privacy: .public)")
+        }
+
+        fileURL = newURL
+        savePresetDataToExtendedAttribute(at: newURL)
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: newURL.path),
+           let modificationDate = attrs[.modificationDate] as? Date {
+            fileModificationDate = modificationDate
+        }
+        // ディスク上の内容と一致した状態になったので編集済みマークを落とす
+        updateChangeCount(.changeCleared)
+        NSDocumentController.shared.noteNewRecentDocumentURL(newURL)
+        return true
+    }
+
+    /// `foo.rtf` に対する `foo.rtfd` を返す。同名のファイルがすでにある場合は
+    /// `foo 2.rtfd`, `foo 3.rtfd` … と衝突しない名前にする (既存ファイルを壊さないため)。
+    private static func availableRTFDURL(basedOn url: URL) -> URL {
+        let directory = url.deletingLastPathComponent()
+        let baseName = url.deletingPathExtension().lastPathComponent
+        var candidate = directory.appendingPathComponent(baseName).appendingPathExtension("rtfd")
+        var index = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(baseName) \(index)").appendingPathExtension("rtfd")
+            index += 1
+        }
+        return candidate
     }
 }

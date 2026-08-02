@@ -389,6 +389,18 @@ class Document: NSDocument {
     /// ドキュメントを閉じる際に stopAccessingSecurityScopedResource() を呼ぶ
     var securityScopedAttachmentURLs: [URL] = []
 
+    /// RTF → RTFD 変換で作成した .rtfd への書き込み権限を保持する file presenter。
+    /// sandbox の「関連ファイル (related items)」は presenter を登録している間だけ
+    /// アクセスが許可されるため、書類を閉じるまで登録したまま保持する
+    /// (解除すると以降の保存が「アクセス権がありません」で失敗する)。
+    var relatedItemPresenter: RelatedItemFilePresenter?
+
+    /// 関連ファイル経由でアクセスしているファイルに保存中かどうか。
+    /// この場合 AppKit の安全保存は使えない (同フォルダに一時ファイルを作れないため)。
+    var usesRelatedItemAccessForSaving: Bool {
+        return relatedItemPresenter != nil
+    }
+
     /// フォントフォールバック復帰用のDelegate
     private var fontFallbackRecoveryDelegate: FontFallbackRecoveryDelegate?
 
@@ -666,10 +678,15 @@ class Document: NSDocument {
         // 特定マシンで sandbox 拒否により発生することを確認)。その場合は安全保存を
         // 経由しない直接書き込みで内容を退避してから閉じる。
         // fileURL が nil の書類 (無題ドラフトの破棄) は対象外。
-        if isDocumentEdited, let url = fileURL, documentType != .rtfd,
+        if isDocumentEdited, let url = fileURL,
+           documentType != .rtfd || usesRelatedItemAccessForSaving,
            let typeName = fileType {
             do {
-                try self.write(to: url, ofType: typeName, for: .saveOperation, originalContentsURL: nil)
+                if documentType == .rtfd {
+                    try writeRTFDPackageAtomically(to: url, ofType: typeName)
+                } else {
+                    try self.write(to: url, ofType: typeName, for: .saveOperation, originalContentsURL: nil)
+                }
                 Logger(subsystem: "jp.co.artman21.Jedit", category: "save")
                     .error("unsaved changes rescued by direct write at close: \(url.path, privacy: .public)")
                 Self.cleanupSafeSaveLeftovers(for: url)
@@ -684,6 +701,12 @@ class Document: NSDocument {
             url.stopAccessingSecurityScopedResource()
         }
         securityScopedAttachmentURLs.removeAll()
+
+        // RTF → RTFD 変換で登録した file presenter を解除する
+        if let presenter = relatedItemPresenter {
+            NSFileCoordinator.removeFilePresenter(presenter)
+            relatedItemPresenter = nil
+        }
         super.close()
     }
 
@@ -1252,11 +1275,21 @@ class Document: NSDocument {
             || MainActor.assumeIsolated { self.documentType == .rtfd }
         let isOverwrite = saveOperation == .saveOperation
             || saveOperation == .autosaveInPlaceOperation
-        guard isOverwrite, !isPackage else {
+        // RTF から変換した RTFD は sandbox の「関連ファイル」経由でアクセスしている。
+        // この場合は同じフォルダに一時ファイル／一時フォルダを作れないため、AppKit の
+        // 安全保存 (元ファイルの退避・バージョン保全を伴う) が必ず失敗する。
+        // FileWrapper のアトミック書き込み (write(to:) 経由) は許可されるので、
+        // パッケージでも安全保存を経由せず直接書き込む。
+        let usesRelatedItemAccess = MainActor.assumeIsolated { self.usesRelatedItemAccessForSaving }
+        guard isOverwrite, !isPackage || usesRelatedItemAccess else {
             try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
             return
         }
-        try self.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: nil)
+        if isPackage {
+            try writeRTFDPackageAtomically(to: url, ofType: typeName)
+        } else {
+            try self.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: nil)
+        }
         // 安全保存を経由していないため、NSDocument が通常 writeSafely 内で記録する
         // ファイル更新日時を自前で更新する (次回保存時の競合検出に使われる)。
         if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -1265,6 +1298,20 @@ class Document: NSDocument {
         }
         // 過去に中断された安全保存が残した一時ファイルがあれば掃除する。
         Self.cleanupSafeSaveLeftovers(for: url)
+    }
+
+    /// RTFD パッケージを安全保存を経由せずアトミックに書き込む。
+    ///
+    /// NSDocument の既定の write(to:...) は FileWrapper を options なしで書くため、
+    /// 既存のパッケージがある場所へ書くと NSFileWriteFileExistsError (516) になる
+    /// (通常は安全保存が新しい一時パスへ書いてから差し替えるので問題にならない)。
+    /// 安全保存を使えない関連ファイル経由の RTFD では、ここで .atomic を指定して
+    /// 既存パッケージを差し替える。
+    nonisolated func writeRTFDPackageAtomically(to url: URL, ofType typeName: String) throws {
+        let wrapper = try MainActor.assumeIsolated {
+            try self.fileWrapper(ofType: typeName)
+        }
+        try wrapper.write(to: url, options: .atomic, originalContentsURL: nil)
     }
 
     /// 中断された安全保存が書類と同じフォルダに残す一時ファイル

@@ -179,14 +179,9 @@ class JeditTextView: NSTextView {
             return
         }
 
-        // RTFの場合はサイレントに昇格
+        // RTFの場合はサイレントに昇格（ファイル自体を .rtf → .rtfd に置き換える）
         if document.documentType == .rtf {
-            document.documentType = .rtfd
-            document.updateFileTypeFromDocumentType()
-            // fileURLをクリアして次回保存時にSave Panelを表示させる（.rtfd拡張子で保存）
-            document.fileURL = nil
-            document.autosavedContentsFileURL = nil
-            NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: document)
+            document.convertToRTFD()
         }
     }
 
@@ -227,14 +222,10 @@ class JeditTextView: NSTextView {
         alert.beginSheetModal(for: parentWindow) { response in
             switch response {
             case .alertFirstButtonReturn:
-                // 変換: そのままRTFDに昇格
-                document.documentType = .rtfd
-                document.updateFileTypeFromDocumentType()
-                // fileURLをクリアして次回保存時にSave Panelを表示させる（.rtfd拡張子で保存）
-                document.fileURL = nil
-                document.autosavedContentsFileURL = nil
-                NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: document)
-                completion(true)
+                // 変換: この書類のファイル自体を .rtf → .rtfd に置き換える（新規書類は作らない）
+                document.convertToRTFD { converted in
+                    completion(converted)
+                }
 
             case .alertSecondButtonReturn:
                 // 複製: 新しいRTFD書類を作成してコンテンツをコピー
