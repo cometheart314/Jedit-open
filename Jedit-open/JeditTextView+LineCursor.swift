@@ -26,8 +26,48 @@ import Cocoa
 // MARK: - Line Cursor (現在行ハイライト)
 
 extension Notification.Name {
-    /// 一般設定 > 詳細 のラインカーソルチェックボックスが切り替わったときに送信される。
+    /// 一般設定 > 詳細 のラインカーソル設定 (オン/オフ・色) が変わったときに送信される。
     static let lineCursorPreferenceDidChange = Notification.Name("lineCursorPreferenceDidChange")
+}
+
+// MARK: - ハイライト色
+
+/// ラインカーソルのハイライト色。rawValue は設定ポップアップの tag と
+/// UserDefaults に保存される値を兼ねる。既存ユーザの見た目を変えないため
+/// gray = 0 (= 従来どおり挿入ポイント色の薄塗り) をデフォルトにしている。
+enum LineCursorColor: Int, CaseIterable {
+    case gray = 0
+    case yellow = 1
+    case blue = 2
+    case pink = 3
+    case green = 4
+    case purple = 5
+    case orange = 6
+
+    /// UserDefaults から現在の設定を読む。未知の値はデフォルトに落とす。
+    static var current: LineCursorColor {
+        let raw = UserDefaults.standard.integer(forKey: UserDefaults.Keys.lineCursorColor)
+        return LineCursorColor(rawValue: raw) ?? .gray
+    }
+
+    /// 色の元になる RGB。gray だけは「挿入ポイント色」を使うため nil を返す。
+    /// ライト/ダークどちらの背景でも成立するよう、彩度は控えめにしてある。
+    fileprivate var tintColor: NSColor? {
+        switch self {
+        case .gray:   return nil
+        case .yellow: return NSColor(srgbRed: 1.00, green: 0.87, blue: 0.20, alpha: 1.0)
+        case .blue:   return NSColor(srgbRed: 0.24, green: 0.55, blue: 1.00, alpha: 1.0)
+        case .pink:   return NSColor(srgbRed: 1.00, green: 0.36, blue: 0.62, alpha: 1.0)
+        case .green:  return NSColor(srgbRed: 0.24, green: 0.78, blue: 0.36, alpha: 1.0)
+        case .purple: return NSColor(srgbRed: 0.63, green: 0.42, blue: 1.00, alpha: 1.0)
+        case .orange: return NSColor(srgbRed: 1.00, green: 0.58, blue: 0.15, alpha: 1.0)
+        }
+    }
+
+    /// 設定ポップアップの色見本用。gray は不透明なグレーで代表させる。
+    var swatchBaseColor: NSColor {
+        return tintColor ?? NSColor(srgbRed: 0.62, green: 0.62, blue: 0.62, alpha: 1.0)
+    }
 }
 
 extension JeditTextView {
@@ -35,6 +75,22 @@ extension JeditTextView {
     /// UserDefaults でラインカーソルが有効か。
     private var isLineCursorEnabled: Bool {
         return UserDefaults.standard.bool(forKey: UserDefaults.Keys.lineCursorEnabled)
+    }
+
+    /// 実際に塗る色。
+    ///
+    /// gray (デフォルト) は従来どおり挿入ポイント色を alpha 0.10 で敷く。
+    /// 有彩色は同じ 0.10 だと白背景でほとんど見えないため濃いめのアルファを使い、
+    /// 逆にダーク背景では浮きすぎるので少し落とす。文字が読めなくなることを
+    /// 避けるのが最優先なので、いずれも「薄い帯」の範囲に収めている。
+    private func lineCursorFillColor() -> NSColor {
+        let selected = LineCursorColor.current
+        guard let tint = selected.tintColor else {
+            let baseColor = self.insertionPointColor ?? NSColor.textColor
+            return baseColor.withAlphaComponent(0.10)
+        }
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return tint.withAlphaComponent(isDark ? 0.18 : 0.26)
     }
 
     /// 「現在アクティブなカーソル位置」を返す。ページ表示モードでは複数の JeditTextView が
@@ -138,10 +194,7 @@ extension JeditTextView {
         let drawRect = lineRect.intersection(dirtyRect)
         guard !drawRect.isEmpty else { return }
 
-        // 挿入ポイント色を低アルファで使う (薄い帯)。
-        // ライト/ダーク両方で違和感が出ないよう alpha = 0.10 を採用。
-        let baseColor = self.insertionPointColor ?? NSColor.textColor
-        baseColor.withAlphaComponent(0.10).setFill()
+        lineCursorFillColor().setFill()
         drawRect.fill()
 
         // lineRect 全体が dirtyRect でカバーされた場合は「実際にビットマップに

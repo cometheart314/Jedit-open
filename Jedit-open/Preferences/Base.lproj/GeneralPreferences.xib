@@ -18,6 +18,8 @@
                 <outlet property="openMarkdownAsPlainTextCheckBox" destination="chk-md-plain-001" id="out-md-plain-001"/>
                 <outlet property="useSaveAsCheckBox" destination="chk-saveas-001" id="out-saveas-001"/>
                 <outlet property="lineCursorCheckBox" destination="chk-linecur-001" id="out-linecur-001"/>
+                <outlet property="lineCursorColorPopupButton" destination="pop-linecur-color" id="out-linecur-color-pop"/>
+                <outlet property="lineCursorColorLabel" destination="lbl-linecur-color" id="out-linecur-color-lbl"/>
                 <outlet property="richTextAlwaysUsesLightModeCheckBox" destination="chk-rtlm-001" id="out-rtlm-001"/>
                 <outlet property="richTextSubstitutionsCheckBox" destination="chk-rich-001" id="out-rich-001"/>
                 <outlet property="smartCopyPasteCheckBox" destination="chk-copy-001" id="out-copy-001"/>
@@ -397,7 +399,7 @@
                                         </connections>
                                     </button>
                                     <button verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="chk-linecur-001">
-                                        <rect key="frame" x="18" y="288" width="400" height="18"/>
+                                        <rect key="frame" x="18" y="288" width="290" height="18"/>
                                         <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
                                         <buttonCell key="cell" type="check" title="Show line cursor (highlight current line)" bezelStyle="regularSquare" imagePosition="left" inset="2" id="cel-linecur-001">
                                             <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
@@ -407,6 +409,37 @@
                                             <action selector="lineCursorClicked:" target="-2" id="act-linecur-001"/>
                                         </connections>
                                     </button>
+                                    <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="lbl-linecur-color">
+                                        <rect key="frame" x="312" y="289" width="110" height="16"/>
+                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                        <textFieldCell key="cell" lineBreakMode="clipping" alignment="right" title="Highlight Color" id="cel-lbl-linecur-color">
+                                            <font key="font" metaFont="system"/>
+                                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                                        </textFieldCell>
+                                    </textField>
+                                    <popUpButton verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="pop-linecur-color">
+                                        <rect key="frame" x="428" y="284" width="160" height="24"/>
+                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                        <popUpButtonCell key="cell" type="push" title="Gray (Default)" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="itm-linecur-gray" id="cel-pop-linecur-color">
+                                            <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                                            <font key="font" metaFont="message"/>
+                                            <menu key="menu" id="menu-linecur-color">
+                                                <items>
+                                                    <menuItem title="Gray (Default)" state="on" id="itm-linecur-gray"/>
+                                                    <menuItem title="Light Yellow" tag="1" id="itm-linecur-yellow"/>
+                                                    <menuItem title="Light Blue" tag="2" id="itm-linecur-blue"/>
+                                                    <menuItem title="Light Pink" tag="3" id="itm-linecur-pink"/>
+                                                    <menuItem title="Light Green" tag="4" id="itm-linecur-green"/>
+                                                    <menuItem title="Light Purple" tag="5" id="itm-linecur-purple"/>
+                                                    <menuItem title="Light Orange" tag="6" id="itm-linecur-orange"/>
+                                                </items>
+                                            </menu>
+                                        </popUpButtonCell>
+                                        <connections>
+                                            <action selector="lineCursorColorSelected:" target="-2" id="act-linecur-color"/>
+                                        </connections>
+                                    </popUpButton>
                                     <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="btn-export-all">
                                         <rect key="frame" x="20" y="83" width="280" height="24"/>
                                         <buttonCell key="cell" type="push" title="Export All Settings" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="cel-export-all">

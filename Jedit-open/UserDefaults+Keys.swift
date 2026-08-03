@@ -78,6 +78,8 @@ extension UserDefaults {
 
         // Line Cursor (現在行ハイライト)
         static let lineCursorEnabled = "lineCursorEnabled"
+        /// ハイライト色の種類 (LineCursorColor の rawValue)
+        static let lineCursorColor = "lineCursorColor"
 
         // Line Breaking
         static let cantBeTopChars = "CantBeTopChars"
@@ -155,6 +157,7 @@ extension UserDefaults {
             Keys.useSaveAs: false,
             // Line Cursor
             Keys.lineCursorEnabled: false,
+            Keys.lineCursorColor: LineCursorColor.gray.rawValue,
             // Line Breaking
             Keys.cantBeTopChars: "、。，．・：；？！゛゜´｀¨ヽヾゝゞ々ー）］｝〕〉》」』】°′″℃¢％‰",
             Keys.cantBeEndChars: "（［｛〔〈《「『【",

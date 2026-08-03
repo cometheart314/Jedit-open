@@ -46,6 +46,33 @@
 /* Class = "NSButtonCell"; title = "Show line cursor (highlight current line)"; ObjectID = "cel-linecur-001"; */
 "cel-linecur-001.title" = "ラインカーソルを表示 (現在行をハイライト)";
 
+/* Class = "NSTextFieldCell"; title = "Highlight Color"; ObjectID = "cel-lbl-linecur-color"; */
+"cel-lbl-linecur-color.title" = "ハイライト色";
+
+/* Class = "NSPopUpButtonCell"; title = "Gray (Default)"; ObjectID = "cel-pop-linecur-color"; */
+"cel-pop-linecur-color.title" = "グレー (デフォルト)";
+
+/* Class = "NSMenuItem"; title = "Gray (Default)"; ObjectID = "itm-linecur-gray"; */
+"itm-linecur-gray.title" = "グレー (デフォルト)";
+
+/* Class = "NSMenuItem"; title = "Light Yellow"; ObjectID = "itm-linecur-yellow"; */
+"itm-linecur-yellow.title" = "薄いイエロー";
+
+/* Class = "NSMenuItem"; title = "Light Blue"; ObjectID = "itm-linecur-blue"; */
+"itm-linecur-blue.title" = "薄いブルー";
+
+/* Class = "NSMenuItem"; title = "Light Pink"; ObjectID = "itm-linecur-pink"; */
+"itm-linecur-pink.title" = "薄いピンク";
+
+/* Class = "NSMenuItem"; title = "Light Green"; ObjectID = "itm-linecur-green"; */
+"itm-linecur-green.title" = "薄いグリーン";
+
+/* Class = "NSMenuItem"; title = "Light Purple"; ObjectID = "itm-linecur-purple"; */
+"itm-linecur-purple.title" = "薄いパープル";
+
+/* Class = "NSMenuItem"; title = "Light Orange"; ObjectID = "itm-linecur-orange"; */
+"itm-linecur-orange.title" = "薄いオレンジ";
+
 /* Class = "NSButtonCell"; title = "Smart quotes"; ObjectID = "cel-quot-001"; */
 "cel-quot-001.title" = "スマート引用符";
 

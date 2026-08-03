@@ -50,6 +50,8 @@ class GeneralPreferencesViewController: NSViewController {
     @IBOutlet weak var openMarkdownAsPlainTextCheckBox: NSButton!
     @IBOutlet weak var useSaveAsCheckBox: NSButton!
     @IBOutlet weak var lineCursorCheckBox: NSButton!
+    @IBOutlet weak var lineCursorColorPopupButton: NSPopUpButton!
+    @IBOutlet weak var lineCursorColorLabel: NSTextField!
 
     // Text Editing Options
     @IBOutlet weak var checkSpellingAsYouTypeCheckBox: NSButton!
@@ -69,6 +71,7 @@ class GeneralPreferencesViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupDateTimeFormatMenus()
+        setupLineCursorColorMenu()
         loadPreferences()
         Self.advancedTabAddonInstaller?(self)
     }
@@ -91,6 +94,45 @@ class GeneralPreferencesViewController: NSViewController {
             timeFormatPopupButton?.addItem(withTitle: name)
             timeFormatPopupButton?.lastItem?.tag = i
         }
+    }
+
+    /// ラインカーソル色ポップアップの各項目に色見本を付ける。
+    /// 項目そのもの (タイトルと tag) は XIB 側にあるので、ここでは画像だけを足す。
+    /// tag は LineCursorColor.rawValue と一致している前提。
+    private func setupLineCursorColorMenu() {
+        guard let popup = lineCursorColorPopupButton else { return }
+        for item in popup.itemArray {
+            guard let color = LineCursorColor(rawValue: item.tag) else { continue }
+            item.image = Self.colorSwatchImage(for: color)
+        }
+    }
+
+    /// メニュー項目用の色見本 (角丸の小さな塗り + 枠線)。
+    /// gray (デフォルト) は挿入ポイント色を薄く敷く従来動作なので、
+    /// それを模した薄いグレーで描く。
+    private static func colorSwatchImage(for color: LineCursorColor) -> NSImage {
+        let size = NSSize(width: 14, height: 14)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let rect = NSRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
+        let fill: NSColor
+        switch color {
+        case .gray:
+            fill = NSColor(srgbRed: 0.62, green: 0.62, blue: 0.62, alpha: 1.0)
+        default:
+            // 実際の描画は薄い帯なので、見本も白地に重ねた見えかたに寄せる。
+            fill = NSColor.white.blended(withFraction: 0.55,
+                                         of: color.swatchBaseColor) ?? color.swatchBaseColor
+        }
+        fill.setFill()
+        path.fill()
+        NSColor.separatorColor.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        image.unlockFocus()
+        image.isTemplate = false
+        return image
     }
 
     private func updateDateFormatDisplay() {
@@ -152,6 +194,8 @@ class GeneralPreferencesViewController: NSViewController {
         // Line Cursor
         let lineCursor = defaults.bool(forKey: UserDefaults.Keys.lineCursorEnabled)
         lineCursorCheckBox?.state = lineCursor ? .on : .off
+        lineCursorColorPopupButton?.selectItem(withTag: LineCursorColor.current.rawValue)
+        updateLineCursorColorControlsEnabled()
 
         // Auto Start at Login
         let autoStart = defaults.bool(forKey: UserDefaults.Keys.autoStartOption)
@@ -377,8 +421,23 @@ class GeneralPreferencesViewController: NSViewController {
         guard let button = sender as? NSButton else { return }
         let isOn = button.state == .on
         defaults.set(isOn, forKey: UserDefaults.Keys.lineCursorEnabled)
+        updateLineCursorColorControlsEnabled()
         // 開いているすべてのテキストビューを再描画させる。
         NotificationCenter.default.post(name: .lineCursorPreferenceDidChange, object: nil)
+    }
+
+    @IBAction func lineCursorColorSelected(_ sender: Any) {
+        guard let popup = sender as? NSPopUpButton else { return }
+        defaults.set(popup.selectedTag(), forKey: UserDefaults.Keys.lineCursorColor)
+        // 開いているすべてのテキストビューを新しい色で描き直させる。
+        NotificationCenter.default.post(name: .lineCursorPreferenceDidChange, object: nil)
+    }
+
+    /// ラインカーソルがオフのときは色指定を触れないようにする。
+    private func updateLineCursorColorControlsEnabled() {
+        let isOn = lineCursorCheckBox?.state == .on
+        lineCursorColorPopupButton?.isEnabled = isOn
+        lineCursorColorLabel?.textColor = isOn ? .labelColor : .disabledControlTextColor
     }
 
     // MARK: - Revert to Defaults Actions
@@ -484,6 +543,7 @@ class GeneralPreferencesViewController: NSViewController {
             UserDefaults.Keys.openMarkdownAsPlainText,
             // Line Cursor
             UserDefaults.Keys.lineCursorEnabled,
+            UserDefaults.Keys.lineCursorColor,
             // 禁則処理
             UserDefaults.Keys.cantBeTopChars,
             UserDefaults.Keys.cantBeEndChars,
