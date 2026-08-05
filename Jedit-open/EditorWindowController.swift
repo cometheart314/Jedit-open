@@ -647,10 +647,15 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // setupTextViews後にパラグラフスタイル（タブ幅、行間、段落間隔）を適用
         // スペースモードではタブ幅はデフォルト値を使用
         let tabWidthPoints = formatData.tabWidthUnit == .points ? formatData.tabWidthPoints : 28.0
-        // リッチテキストの既存ファイルの場合、RTFに保存されたパラグラフごとの行間設定を保持する。
-        // presetData の行間値で上書きすると、個別に設定した行間が失われてしまうため。
-        let isExistingRichTextFile = textDocument?.fileURL != nil
-            && textDocument?.documentType != .plain
+        // 既に本文を持つリッチテキスト書類の場合、RTF に保存されたパラグラフごとの
+        // 行間・タブストップ設定を保持する。presetData の値で上書きすると、個別に
+        // 設定した行間やルーラーのタブ位置が失われてしまうため。
+        // 判定に fileURL を使ってはいけない: テンプレートから作った書類や複製書類は
+        // ファイルから読み込んだ本文を持つのに fileURL が nil のため、
+        // ルーラーのタブストップが消えてしまう（括弧の位置がずれる）。
+        // 新規空書類は本文が空なので、この分岐に入っても影響はない。
+        let isExistingRichTextFile = textDocument?.documentType != .plain
+            && (textDocument?.textStorage.length ?? 0) > 0
         applyParagraphStyle(
             tabWidthPoints: tabWidthPoints,
             interLineSpacing: formatData.interLineSpacing,
