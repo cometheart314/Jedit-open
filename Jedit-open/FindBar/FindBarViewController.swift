@@ -237,6 +237,20 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         }
     }
 
+    /// 「選択部分を置換に使用」用: 置換フィールドにフォーカスを移す。
+    func focusReplaceField() {
+        guard isReplaceMode else {
+            focusSearchField()
+            return
+        }
+        view.window?.makeFirstResponder(replaceField)
+        // 既存の検索文字列がある場合にハイライトを表示するため
+        DispatchQueue.main.async { [weak self] in
+            self?.updateSearchFieldAppearance()
+            self?.performIncrementalSearch()
+        }
+    }
+
     func clearSearch() {
         highlightManager.clearAllHighlights()
         currentResult = .empty

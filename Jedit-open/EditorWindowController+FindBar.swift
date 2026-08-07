@@ -95,9 +95,11 @@ extension EditorWindowController {
         findPasteboard.clearContents()
         findPasteboard.setString(selectedText, forType: .string)
 
-        if let findBar = findBarViewController, findBar.view.superview != nil {
-            findBar.setSearchText(selectedText)
-        }
+        // Find バーが閉じていれば開く。既に開いている場合は置換行の開閉状態を保つ。
+        let alreadyVisible = findBarViewController?.view.superview != nil
+        let keepReplaceRow = alreadyVisible && (findBarViewController?.isReplaceMode ?? false)
+        presentFindBar(replaceMode: keepReplaceRow)
+        findBarViewController?.setSearchText(selectedText)
 
         // Pro 版のマルチファイル検索パネルの検索フィールドにも反映
         FeatureProviderRegistry.shared.editorProvider?.useSelectionForFind(selectedText)
@@ -110,15 +112,20 @@ extension EditorWindowController {
 
         let selectedText = (textView.string as NSString).substring(with: selectedRange)
 
-        if let findBar = findBarViewController, findBar.view.superview != nil {
-            findBar.setReplaceText(selectedText)
-        }
+        // 置換行を開いて置換フィールドにセットする。
+        // 検索フィールドは触らない（選択文字列で上書きしてしまうと「置換に使用」の意味が壊れる）。
+        presentFindBar(replaceMode: true,
+                       populateSearchFieldFromSelection: false,
+                       focusReplaceField: true)
+        findBarViewController?.setReplaceText(selectedText)
 
         // Pro 版のマルチファイル検索パネルの置換フィールドにも反映
         FeatureProviderRegistry.shared.editorProvider?.useSelectionForReplace(selectedText)
     }
 
-    internal func presentFindBar(replaceMode: Bool) {
+    internal func presentFindBar(replaceMode: Bool,
+                                 populateSearchFieldFromSelection: Bool = true,
+                                 focusReplaceField: Bool = false) {
         guard let contentView = window?.contentView, let splitView = self.splitView else { return }
 
         if findBarViewController == nil {
@@ -151,7 +158,7 @@ extension EditorWindowController {
         findBar.setReplaceMode(replaceMode)
 
         // 選択テキストがあれば検索フィールドにセット
-        if let textView = currentTextView() {
+        if populateSearchFieldFromSelection, let textView = currentTextView() {
             let selectedRange = textView.selectedRange()
             if selectedRange.length > 0 && selectedRange.length < 200 {
                 let selectedText = (textView.string as NSString).substring(with: selectedRange)
@@ -163,7 +170,11 @@ extension EditorWindowController {
 
         // レイアウト完了後にフォーカスをセット（メニューからの呼び出し時にも確実に動作させるため）
         DispatchQueue.main.async {
-            findBar.focusSearchField()
+            if focusReplaceField {
+                findBar.focusReplaceField()
+            } else {
+                findBar.focusSearchField()
+            }
         }
     }
 
