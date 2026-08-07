@@ -64,6 +64,7 @@ enum MarkdownParser {
         static let unorderedList = "ul"
         static let orderedList = "ol"
         static let horizontalRule = "hr"
+        static let frontmatter = "frontmatter"
         static let tableHeader = "th"
         static let tableSeparator = "table-sep"
         static let tableRow = "td"
@@ -144,6 +145,7 @@ enum MarkdownParser {
     private enum BlockType {
         case heading(level: Int, text: String)
         case paragraph(lines: [String])
+        case frontmatter(lines: [String])
         case codeBlock(language: String?, lines: [String])
         case blockquote(level: Int, lines: [String])
         case unorderedList(items: [ListItem])
@@ -243,6 +245,26 @@ enum MarkdownParser {
         let lines = text.components(separatedBy: "\n")
         var blocks: [BlockType] = []
         var i = 0
+
+        // YAML フロントマター: 文書の 1 行目が "---" で、空行を挟まずに閉じの
+        // "---" が見つかる場合のみ。中身は改行を保ったままボックス表示する
+        // (Typora 互換)。空行を許すと、水平線 2 本に挟まれた通常の本文まで
+        // 誤って飲み込むため、空行が現れた時点で従来どおり水平線として扱う。
+        if lines.count > 2, lines[0].trimmingCharacters(in: .whitespaces) == "---" {
+            var closingIndex = -1
+            for j in 1..<lines.count {
+                let t = lines[j].trimmingCharacters(in: .whitespaces)
+                if t == "---" {
+                    closingIndex = j
+                    break
+                }
+                if t.isEmpty { break }
+            }
+            if closingIndex > 1 {
+                blocks.append(.frontmatter(lines: Array(lines[1..<closingIndex])))
+                i = closingIndex + 1
+            }
+        }
 
         while i < lines.count {
             let line = lines[i]
@@ -653,6 +675,8 @@ enum MarkdownParser {
             return renderList(items: items, baseURL: baseURL, referenceLinks: referenceLinks)
         case .horizontalRule:
             return renderHorizontalRule()
+        case .frontmatter(let lines):
+            return renderFrontmatter(lines: lines)
         case .table(let rows, let hasHeader):
             return renderTable(rows: rows, hasHeader: hasHeader, baseURL: baseURL, referenceLinks: referenceLinks)
         case .emptyLine:
@@ -743,6 +767,30 @@ enum MarkdownParser {
             .foregroundColor: NSColor.textColor,
             .paragraphStyle: paragraphStyle,
             markdownBlockTypeKey: MarkdownBlockValue.codeBlock
+        ]
+
+        return NSAttributedString(string: text, attributes: attributes)
+    }
+
+    /// YAML フロントマターをコードブロック風のボックスで表示する (Typora 互換)。
+    /// 各行は改行を保ったまま等幅フォント + 控えめな文字色で描画する。
+    private static func renderFrontmatter(lines: [String]) -> NSAttributedString {
+        let text = lines.joined(separator: "\n")
+
+        let textBlock = NSTextBlock()
+        textBlock.backgroundColor = codeBackgroundColor
+        textBlock.setContentWidth(100, type: .percentageValueType)
+        textBlock.setWidth(12.0, type: .absoluteValueType, for: .padding)
+
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.textBlocks = [textBlock]
+        paragraphStyle.lineSpacing = lineSpacingAmount * 0.5
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: codeFont,
+            .foregroundColor: blockquoteColor,
+            .paragraphStyle: paragraphStyle,
+            markdownBlockTypeKey: MarkdownBlockValue.frontmatter
         ]
 
         return NSAttributedString(string: text, attributes: attributes)
@@ -1832,6 +1880,7 @@ enum MarkdownParser {
         var paragraphs: [String] = []
         var currentIndex = 0
         var inCodeBlock = false
+        var inFrontmatter = false
         var inTable = false
         var pendingTableCells: [NSAttributedString] = []
         var pendingTableIsHeader = false
@@ -1856,6 +1905,10 @@ enum MarkdownParser {
                     paragraphs.append("```")
                     inCodeBlock = false
                 }
+                if inFrontmatter {
+                    paragraphs.append("---")
+                    inFrontmatter = false
+                }
                 if inTable {
                     inTable = false
                 }
@@ -1867,6 +1920,20 @@ enum MarkdownParser {
             let lineAttr = attributedString.attributedSubstring(from: lineRange)
             let firstAttrs = lineAttr.attributes(at: 0, effectiveRange: nil)
             let blockType = firstAttrs[markdownBlockTypeKey] as? String
+
+            // フロントマター: 行内容をそのまま出力し、--- で囲んで復元する
+            if blockType == MarkdownBlockValue.frontmatter {
+                if !inFrontmatter {
+                    paragraphs.append("---")
+                    inFrontmatter = true
+                }
+                paragraphs.append(lineAttr.string)
+                currentIndex = lineEnd + 1
+                continue
+            } else if inFrontmatter {
+                paragraphs.append("---")
+                inFrontmatter = false
+            }
 
             // カスタム属性によるコードブロック判定（優先）
             let isCode = blockType == MarkdownBlockValue.codeBlock || (blockType == nil && isCodeBlockLine(lineAttr))
@@ -1952,6 +2019,10 @@ enum MarkdownParser {
         // 末尾でコードブロックが開いたままなら閉じる
         if inCodeBlock {
             paragraphs.append("```")
+        }
+        // 末尾でフロントマターが開いたままなら閉じる
+        if inFrontmatter {
+            paragraphs.append("---")
         }
 
         return paragraphs.joined(separator: "\n")
