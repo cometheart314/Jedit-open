@@ -133,8 +133,15 @@ extension EditorWindowController {
                 ? layoutManager.glyphIndexForCharacter(at: selectedRange.location)
                 : layoutManager.numberOfGlyphs
 
+            // textContainers1 は非同期のページ追加・ビュー再構築と一時的にずれることが
+            // あり、layoutManager に属さないコンテナが混じり得る。glyphRange(for:) は
+            // その場合 NSInvalidArgumentException を投げてアプリを落とすため、
+            // 実在するコンテナだけを対象にする（ページ番号を保つため index は維持）。
+            let lmContainerSet = Set(layoutManager.textContainers)
+
             // 選択開始位置のページ番号
             for (pageIndex, tc) in textContainers1.enumerated() {
+                guard lmContainerSet.contains(tc) else { continue }
                 let tcGlyphRange = layoutManager.glyphRange(for: tc)
                 if NSLocationInRange(selGlyph, tcGlyphRange) || selGlyph < tcGlyphRange.location {
                     locationPages = pageIndex + 1
@@ -153,6 +160,7 @@ extension EditorWindowController {
                 var startPage = -1
                 var endPage = -1
                 for (pageIndex, tc) in textContainers1.enumerated() {
+                    guard lmContainerSet.contains(tc) else { continue }
                     let tcGlyphRange = layoutManager.glyphRange(for: tc)
                     if startPage < 0 && NSLocationInRange(selGlyph, tcGlyphRange) {
                         startPage = pageIndex

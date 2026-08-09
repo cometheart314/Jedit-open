@@ -1364,6 +1364,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         layoutCheckWorkItem = nil
         isUpdatingPages = false
         isAddingPage = false
+        // 予約済み addPage の解除。ブロック自体はキャンセルできないが、
+        // addPage 側の isCurrentLayoutManager ガードで空振りになる。
+        // フラグを残すと以降のページ追加が永久に抑止されるためここでリセットする。
+        isAddPageScheduled = false
+        lastAddPageLayoutedChar = -1
+        // container の charRange キャッシュも古い layoutManager のものは無効
+        lastContainerCharRanges.removeAll()
 
         // 既存のページとlayoutManagerをクリア
         layoutManager1 = nil
@@ -3382,7 +3389,14 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             let prevRanges = lastContainerCharRanges[lmKey] ?? []
             var newRanges: [NSRange] = []
             let currentTextViews = target == .scrollView1 ? textViews1 : textViews2
+            // キャッシュ配列に layoutManager 未所属のコンテナが紛れていると
+            // glyphRange(for:) が例外を投げるため、実在するものだけを対象にする
+            let lmContainerSet = Set(layoutManager.textContainers)
             for (i, container) in currentContainers.enumerated() {
+                guard lmContainerSet.contains(container) else {
+                    newRanges.append(NSRange(location: NSNotFound, length: 0))
+                    continue
+                }
                 let glyphRange = layoutManager.glyphRange(for: container)
                 let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
                 newRanges.append(charRange)

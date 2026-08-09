@@ -351,7 +351,26 @@ extension EditorWindowController {
         case scrollView2
     }
 
+    /// 渡された layoutManager が、その target の「現在の」layoutManager かどうか。
+    ///
+    /// ページ関連の処理 (addPage / checkForLayoutIssues) はレイアウトパスの外に出すため
+    /// layoutManager を捕まえた状態で非同期にスケジュールされる。その間に
+    /// setupTextViews() がビューを作り直す (リッチ⇄プレーン切替、表示モード変更など) と、
+    /// 遅れて発火したブロックが古い layoutManager に対して働き、新しい
+    /// textContainers1/2 の中に「別の layoutManager 所属のコンテナ」を混ぜ込んでしまう。
+    /// その状態で glyphRange(for:) を呼ぶと NSInvalidArgumentException
+    /// (given container does not appear in the list of containers…) でアプリが落ちる。
+    internal func isCurrentLayoutManager(_ layoutManager: NSLayoutManager, for target: ScrollViewTarget) -> Bool {
+        switch target {
+        case .scrollView1: return layoutManager === layoutManager1
+        case .scrollView2: return layoutManager === layoutManager2
+        }
+    }
+
     internal func addPage(to layoutManager: NSLayoutManager, in scrollView: NSScrollView, for target: ScrollViewTarget) {
+        // 古い layoutManager 向けの遅延ブロックは破棄する（上記コメント参照）
+        guard isCurrentLayoutManager(layoutManager, for: target) else { return }
+
         // 再入防止
         guard !isAddingPage else { return }
         isAddingPage = true
@@ -461,6 +480,8 @@ extension EditorWindowController {
     }
 
     internal func removeExcessPages(from layoutManager: NSLayoutManager, in scrollView: NSScrollView, for target: ScrollViewTarget) {
+        guard isCurrentLayoutManager(layoutManager, for: target) else { return }
+
         var textContainers: [NSTextContainer]
         var textViews: [NSTextView]
 
@@ -549,6 +570,9 @@ extension EditorWindowController {
 
     /// レイアウト完了後の遅延チェック：問題があれば修正
     internal func checkForLayoutIssues(layoutManager: NSLayoutManager, scrollView: NSScrollView, target: ScrollViewTarget, retryCount: Int = 0) {
+        // ビュー再構築後に遅れて届いた古い layoutManager 向けのチェックは破棄する
+        guard isCurrentLayoutManager(layoutManager, for: target) else { return }
+
         // 更新中なら少し待ってから再試行（最大5回）
         if isUpdatingPages {
             if retryCount < 5 {
@@ -623,6 +647,8 @@ extension EditorWindowController {
 
     /// テキスト長が減少した場合に全ページを再構築
     internal func rebuildAllPages(for layoutManager: NSLayoutManager, in scrollView: NSScrollView, target: ScrollViewTarget) {
+        guard isCurrentLayoutManager(layoutManager, for: target) else { return }
+
         var textContainers: [NSTextContainer]
         var textViews: [NSTextView]
         var pagesView: MultiplePageView?
