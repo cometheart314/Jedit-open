@@ -60,6 +60,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     // Replace row
     private let replaceField = NSTextField()
     private let replaceButton = NSButton()
+    private let replaceInSelectionButton = NSButton()
     private let replaceAllButton = NSButton()
     private let replaceAndFindButton = NSButton()
 
@@ -157,6 +158,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         isReplaceMode = enabled
         updateReplaceRowVisibility(animated: false)
         setupSearchFieldMenu()
+        updateReplaceInSelectionEnabled()
     }
 
     func setSearchText(_ text: String) {
@@ -228,6 +230,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     }
 
     func focusSearchField() {
+        updateReplaceInSelectionEnabled()
         view.window?.makeFirstResponder(searchField)
         // フォーカス後にインクリメンタル検索を確実に実行
         // （既存の検索文字列がある場合にハイライトを表示するため）
@@ -243,6 +246,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             focusSearchField()
             return
         }
+        updateReplaceInSelectionEnabled()
         view.window?.makeFirstResponder(replaceField)
         // 既存の検索文字列がある場合にハイライトを表示するため
         DispatchQueue.main.async { [weak self] in
@@ -348,6 +352,30 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         historyManager.addReplaceTerm(replaceField.stringValue)
 
         let count = findEngine.replaceAll(in: textView)
+        performIncrementalSearch()
+
+        // 置換結果を一時的にラベルに表示
+        if count > 0 {
+            matchCountLabel.stringValue = "\(count) replaced"
+        }
+    }
+
+    /// 「選択域」ボタン: 書類側の選択範囲内に収まるマッチだけを置換する。
+    @objc private func replaceAllInSelection(_ sender: Any?) {
+        guard let textView = delegate?.findBarCurrentTextView() else { return }
+        let searchText = searchField.stringValue
+        let selection = textView.selectedRange()
+        guard !searchText.isEmpty, selection.length > 0 else {
+            NSSound.beep()
+            return
+        }
+
+        findEngine.searchText = searchText
+        findEngine.replaceText = replaceField.stringValue
+        addToRecentSearches(searchText)
+        historyManager.addReplaceTerm(replaceField.stringValue)
+
+        let count = findEngine.replaceAll(in: textView, within: selection)
         performIncrementalSearch()
 
         // 置換結果を一時的にラベルに表示
@@ -832,6 +860,18 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         }
     }
 
+    // MARK: - Selection Observation
+
+    @objc private func handleTextViewDidChangeSelection(_ notification: Notification) {
+        updateReplaceInSelectionEnabled()
+    }
+
+    /// 「選択域」ボタンは、書類側に長さのある選択範囲があるときだけ有効にする。
+    private func updateReplaceInSelectionEnabled() {
+        let hasSelection = (delegate?.findBarCurrentTextView()?.selectedRange().length ?? 0) > 0
+        replaceInSelectionButton.isEnabled = hasSelection
+    }
+
     // MARK: - Private: Recent Searches
 
     /// SearchHistoryManager に find/replace ペアを登録し、メニューを更新
@@ -1206,9 +1246,24 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         configureButton(replaceButton, title: "Replace".localized, action: #selector(replaceOne(_:)), toolTip: nil)
         replaceRow.addSubview(replaceButton)
 
+        // Replace In Selection Button（「すべて」の左隣）
+        configureButton(replaceInSelectionButton, title: "Selection".localized, action: #selector(replaceAllInSelection(_:)), toolTip: "Replace All in Selection".localized)
+        replaceRow.addSubview(replaceInSelectionButton)
+
         // Replace All Button
         configureButton(replaceAllButton, title: "All".localized, action: #selector(replaceAll(_:)), toolTip: "Replace All".localized)
         replaceRow.addSubview(replaceAllButton)
+
+        // 書類側の選択範囲に応じて「選択域」ボタンの有効/無効を切り替える。
+        // 検索/置換フィールドのフィールドエディタからも通知が飛ぶが、
+        // ハンドラは現在のテキストビューを見直すだけなので実害はない。
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTextViewDidChangeSelection(_:)),
+            name: NSTextView.didChangeSelectionNotification,
+            object: nil
+        )
+        updateReplaceInSelectionEnabled()
     }
 
     private func setupLayout() {
@@ -1308,8 +1363,11 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             replaceFieldLeadingConstraint,
             replaceField.centerYAnchor.constraint(equalTo: replaceRow.centerYAnchor),
 
-            replaceButton.trailingAnchor.constraint(equalTo: replaceAllButton.leadingAnchor, constant: -4),
+            replaceButton.trailingAnchor.constraint(equalTo: replaceInSelectionButton.leadingAnchor, constant: -4),
             replaceButton.centerYAnchor.constraint(equalTo: replaceRow.centerYAnchor),
+
+            replaceInSelectionButton.trailingAnchor.constraint(equalTo: replaceAllButton.leadingAnchor, constant: -4),
+            replaceInSelectionButton.centerYAnchor.constraint(equalTo: replaceRow.centerYAnchor),
 
             replaceAllButton.trailingAnchor.constraint(equalTo: replaceRow.trailingAnchor),
             replaceAllButton.centerYAnchor.constraint(equalTo: replaceRow.centerYAnchor),

@@ -155,7 +155,39 @@ class FindEngine {
     /// 全マッチを置換し、置換数を返す。textView 経由で Undo 対応。
     func replaceAll(in textView: NSTextView) -> Int {
         let matches = findAllMatches(in: textView.string as NSString)
-        guard !matches.isEmpty else { return 0 }
+        return replaceRanges(matches, in: textView).count
+    }
+
+    /// 選択範囲内に完全に収まるマッチだけを置換し、置換数を返す。
+    /// 置換で範囲が伸縮しても「選択域」が保たれるよう、置換後に選択し直す。
+    /// マッチ判定自体は書類全体に対して行うため、`^` `$` などのアンカーの
+    /// 意味は「すべて」と同じになる（選択範囲の端を行頭/行末とは見なさない）。
+    func replaceAll(in textView: NSTextView, within selection: NSRange) -> Int {
+        let nsText = textView.string as NSString
+        guard selection.length > 0,
+              selection.location >= 0,
+              NSMaxRange(selection) <= nsText.length else { return 0 }
+
+        let matches = findAllMatches(in: nsText).filter {
+            $0.location >= selection.location && NSMaxRange($0) <= NSMaxRange(selection)
+        }
+
+        let result = replaceRanges(matches, in: textView)
+        guard result.count > 0 else { return 0 }
+
+        let newSelection = NSRange(location: selection.location,
+                                   length: max(0, selection.length + result.delta))
+        if NSMaxRange(newSelection) <= (textView.string as NSString).length {
+            textView.setSelectedRange(newSelection)
+        }
+
+        return result.count
+    }
+
+    /// 指定されたマッチ群をまとめて置換する。
+    /// `delta` は置換による文字数の増減（置換後 − 置換前）。
+    private func replaceRanges(_ matches: [NSRange], in textView: NSTextView) -> (count: Int, delta: Int) {
+        guard !matches.isEmpty else { return (0, 0) }
 
         // 置換前のカーソル位置を保存
         let savedSelection = textView.selectedRange()
@@ -170,14 +202,16 @@ class FindEngine {
         }
 
         // 後方から置換してインデックスずれを防止
+        var delta = 0
         for range in matches.reversed() {
             let replacement = computeReplacement(for: range, in: textView.string)
             textView.insertText(replacement, replacementRange: range)
+            delta += (replacement as NSString).length - range.length
         }
 
         textView.undoManager?.endUndoGrouping()
 
-        return matches.count
+        return (matches.count, delta)
     }
 
     // MARK: - Regex Validation

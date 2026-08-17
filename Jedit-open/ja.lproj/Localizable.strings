@@ -88,6 +88,8 @@
 "Find Previous (Shift+Enter)" = "前を検索（Shift+Enter）";
 "Hide Replace" = "置換を隠す";
 "Replace All" = "すべてを置換";
+"Selection" = "選択域";
+"Replace All in Selection" = "選択域内をすべて置換";
 "Match Case" = "大文字/小文字を区別";
 "Whole Word" = "単語単位";
 "Regular Expression" = "正規表現";
