@@ -218,6 +218,9 @@ extension EditorWindowController {
                               scrollView.hasVerticalRuler != needsVerticalRuler ||
                               !(currentRuler is LabeledRulerView)
 
+        // ルーラーの表示状態を変える前に、本文座標でのスクロール位置を控えておく。
+        let savedOffset = documentScrollOffset(of: scrollView)
+
         // ルーラーを一度非表示にしてから再表示することで、レイアウトを強制的に再計算
         scrollView.rulersVisible = false
 
@@ -255,12 +258,66 @@ extension EditorWindowController {
                 }
             }
         }
+
+        // ルーラーの表示状態を変える前後でスクロール位置を保つ。
+        restoreDocumentScrollOffset(savedOffset, of: scrollView)
+
         updateTextViewSize(for: scrollView)
+    }
+
+    // MARK: - ルーラー表示切り替えとスクロール位置
+
+    // AppKit はルーラーの厚み分を contentView の frame ではなく bounds 原点で吸収する。
+    // ルーラー表示中は「書類の先頭」が bounds 原点 -(ルーラー厚み) であり、0 ではない。
+    //
+    // ところが `rulersVisible` を false にすると、AppKit はこのオフセットを捨てて原点を 0 に
+    // 戻し、true に戻してもオフセットを復元しない。その結果、書類の先頭が本文領域の上端より
+    // ルーラーの厚み分だけ高い位置に居座り、1 行目がルーラーの陰に隠れる。
+    // Jedit はルーラー設定のたびに false → true のトグルを行うため、書類を開くたび、
+    // ウィンドウをリサイズするたび、メニューでルーラーをオンにするたびに再発していた
+    // (2026-08-17 修正。テキストエディットはこのトグルをしないので発生しない)。
+    //
+    // 対策として、トグルを挟む前後で「本文座標でのスクロール位置」を保存・復元する。
+
+    /// ルーラーのオフセットを除いた、本文座標でのスクロール位置。
+    private func documentScrollOffset(of scrollView: NSScrollView) -> NSPoint {
+        var origin = scrollView.contentView.bounds.origin
+        let thickness = visibleRulerThickness(of: scrollView)
+        if isVerticalLayout {
+            origin.x += thickness
+        } else {
+            origin.y += thickness
+        }
+        return origin
+    }
+
+    /// `documentScrollOffset(of:)` で控えた位置を、現在のルーラー表示状態に合わせて復元する。
+    private func restoreDocumentScrollOffset(_ offset: NSPoint, of scrollView: NSScrollView) {
+        var origin = offset
+        let thickness = visibleRulerThickness(of: scrollView)
+        if isVerticalLayout {
+            origin.x -= thickness
+        } else {
+            origin.y -= thickness
+        }
+        guard origin != scrollView.contentView.bounds.origin else { return }
+        scrollView.contentView.scroll(to: origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    /// 現在表示されているルーラーが占める厚み。非表示なら 0。
+    private func visibleRulerThickness(of scrollView: NSScrollView) -> CGFloat {
+        guard scrollView.rulersVisible else { return 0 }
+        let ruler = isVerticalLayout ? scrollView.verticalRulerView : scrollView.horizontalRulerView
+        return ruler?.requiredThickness ?? 0
     }
 
     /// ページモードのルーラー設定
     internal func updatePageModeRuler(scrollView: NSScrollView?, textViews: [NSTextView], isFirstResponder: Bool) {
         guard let scrollView = scrollView else { return }
+
+        // ルーラーの表示状態を変える前に、本文座標でのスクロール位置を控えておく。
+        let savedOffset = documentScrollOffset(of: scrollView)
 
         // ルーラーの種類を切り替え
         scrollView.rulersVisible = false
@@ -306,6 +363,9 @@ extension EditorWindowController {
             textView.usesRuler = true
             textView.isRulerVisible = isRulerVisible
         }
+
+        // 連続モードと同じ理由で、トグルの前後でスクロール位置を保つ。
+        restoreDocumentScrollOffset(savedOffset, of: scrollView)
     }
 
     /// ScrollViewにカスタムルーラーを設定
