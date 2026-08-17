@@ -121,13 +121,18 @@ class JeditTextView: NSTextView {
     static let writingToolsDisableThreshold = 50_000
 
     /// 書類サイズに応じて writingToolsBehavior を更新する。閾値超で .none、
-    /// 通常サイズでは .limited (パネル経由で Writing Tools を利用可)。
+    /// 通常サイズでは .complete (システム標準のインライン体験をそのまま使う)。
     /// init と、選択変更のたび (setSelectedRanges) に呼ぶことで、編集で文字数が
     /// 閾値をまたいでも追従する。
+    ///
+    /// 通常サイズで .limited にすると、本文中でシステムが直接処理するインライン機能
+    /// (数式のあとに「=」を入力すると答えが入る、等) がまとめて無効になる。
+    /// フリーズ対策は上記のとおり閾値超の .none が担っており、.limited にしても
+    /// アフォーダンス計算は止まらないので、通常サイズを絞る意味はない。
     func updateWritingToolsBehaviorForDocumentSize() {
         if #available(macOS 15.0, *) {
             let isLarge = (textStorage?.length ?? 0) > Self.writingToolsDisableThreshold
-            let desired: NSWritingToolsBehavior = isLarge ? .none : .limited
+            let desired: NSWritingToolsBehavior = isLarge ? .none : .complete
             if writingToolsBehavior != desired {
                 writingToolsBehavior = desired
             }
