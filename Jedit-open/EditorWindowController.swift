@@ -778,7 +778,33 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             let target = restoredSelectedRange ?? NSRange(location: 0, length: 0)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self,
-                      let textView = self.scrollView1?.documentView as? NSTextView else { return }
+                      let scrollView = self.scrollView1,
+                      let textView = scrollView.documentView as? NSTextView else { return }
+
+                // 縦書きは保存しておいたスクロール位置をそのまま復元する。
+                //
+                // カーソル位置基準の scrollRangeToVisible では、キャレットがかろうじて
+                // 見える位置にしか寄らないため、文頭を表示して保存しても 1 列目が
+                // 16pt ほど欠けた状態で開いていた。また文中まで読み進めていても
+                // カーソルが文頭にあれば文頭で開いてしまう。
+                // 縦書きは非連続レイアウトを切ってあり (applyNonContiguousLayoutPolicy)、
+                // 寸法が推定値から変わることがないので、保存したピクセル位置をそのまま
+                // 適用できる。
+                //
+                // ただし縦書きは本文が frame の右端起点なので、正しい位置に着地させるには
+                // 全文のレイアウトが済んでいる必要がある。ここで同期的に ensureLayout すると
+                // 大きな書類でビーチボールになるため、AppKit のバックグラウンドレイアウトに
+                // 任せ、完了を待ってから適用する (待つ間は暫定位置を出しておく)。
+                if self.isVerticalLayout,
+                   let scrollX = viewData.scrollPositionX,
+                   let scrollY = viewData.scrollPositionY {
+                    let saved = NSPoint(x: scrollX, y: scrollY)
+                    scrollView.contentView.scroll(to: saved)
+                    scrollView.reflectScrolledClipView(scrollView.contentView)
+                    self.applyVerticalScrollPositionWhenLayoutCompletes(saved, in: scrollView)
+                    return
+                }
+
                 textView.scrollRangeToVisible(target)
             }
             return
@@ -844,6 +870,37 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                     self?.applyPendingScrollPosition()
                 }
             }
+        }
+    }
+
+    /// 縦書きの復元位置を、レイアウトが全文分そろってから適用する。
+    ///
+    /// 縦書きは本文が textView の右端を起点に並ぶため、総幅が確定するまで正しい位置に
+    /// 着地できない。同期で全文レイアウトを強制するとビーチボールになるので、AppKit の
+    /// バックグラウンドレイアウトが進むのを待ち、未レイアウトの文字が無くなった時点で
+    /// もう一度適用する。上限を設けて、進まない場合でも打ち切る。
+    func applyVerticalScrollPositionWhenLayoutCompletes(_ position: NSPoint,
+                                                        in scrollView: NSScrollView,
+                                                        attempt: Int = 0) {
+        guard let textView = scrollView.documentView as? NSTextView,
+              let layoutManager = textView.layoutManager,
+              let textStorage = textView.textStorage else { return }
+
+        let laidOut = layoutManager.firstUnlaidCharacterIndex()
+        let isComplete = laidOut >= textStorage.length
+        // 0.1 秒 × 100 = 10 秒で打ち切る
+        guard !isComplete, attempt < 100 else {
+            updateTextViewSize(for: scrollView)
+            scrollView.contentView.scroll(to: position)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak scrollView] in
+            guard let self = self, let scrollView = scrollView else { return }
+            self.applyVerticalScrollPositionWhenLayoutCompletes(position,
+                                                                in: scrollView,
+                                                                attempt: attempt + 1)
         }
     }
 
@@ -1450,7 +1507,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         for _ in 0..<numberOfViews {
             let layoutManager = InvisibleCharacterLayoutManager.editorFactory()
             layoutManager.invisibleCharacterOptions = invisibleCharacterOptions
-            layoutManager.allowsNonContiguousLayout = true
+            // 横書きは非連続レイアウトでパフォーマンスを稼ぐ。縦書きでは使わない
+            // (理由は applyNonContiguousLayoutPolicy() 参照)。
+            layoutManager.allowsNonContiguousLayout = !isVerticalLayout
             textStorage.addLayoutManager(layoutManager)
             layoutManagers.append(layoutManager)
         }
@@ -2238,8 +2297,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         for _ in 0..<numberOfViews {
             let layoutManager = InvisibleCharacterLayoutManager.editorFactory()
             layoutManager.invisibleCharacterOptions = invisibleCharacterOptions
-            // 非連続レイアウトを有効にしてパフォーマンス向上
-            layoutManager.allowsNonContiguousLayout = true
+            // 横書きは非連続レイアウトでパフォーマンスを稼ぐ。縦書きでは使わない
+            // (理由は applyNonContiguousLayoutPolicy() 参照)。
+            layoutManager.allowsNonContiguousLayout = !isVerticalLayout
             layoutManagers.append(layoutManager)
         }
 
@@ -2658,6 +2718,28 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     /// no-op」になるため、ユーザが編集していなければ実質スクロールしない。
     /// 連続モード以外 (ページ表示等) では documentView が NSTextView でない場合が
     /// あり、guard で自動的にスキップされる。
+    /// 非連続レイアウトの可否を、現在の書字方向に合わせて設定する。
+    ///
+    /// 非連続レイアウトはまだレイアウトしていない領域のサイズを推定値で埋めるため、
+    /// レイアウトが進むたびに textView の寸法が変わる (実測で幅 9835 → 13653)。
+    /// 縦書きは本文が frame の右端を起点に並ぶので、幅が変わると同じスクロール位置でも
+    /// 見えている内容が変わってしまう。保存時のレイアウト修復がレイアウトを確定させる
+    /// たびに画面が数行ずれていたのはこれが原因。横書きは推定値の変化が高さに出るが、
+    /// 本文は上端起点なので見えている内容は動かない。
+    /// したがって縦書きのときだけ非連続レイアウトを切る (2026-08-18)。
+    func applyNonContiguousLayoutPolicy() {
+        let allows = !isVerticalLayout
+        var layoutManagers: [NSLayoutManager] = []
+        if let lm = (scrollView1?.documentView as? NSTextView)?.layoutManager { layoutManagers.append(lm) }
+        if let lm = (scrollView2?.documentView as? NSTextView)?.layoutManager { layoutManagers.append(lm) }
+        for textView in textViews1 + textViews2 {
+            if let lm = textView.layoutManager { layoutManagers.append(lm) }
+        }
+        for layoutManager in layoutManagers where layoutManager.allowsNonContiguousLayout != allows {
+            layoutManager.allowsNonContiguousLayout = allows
+        }
+    }
+
     func refreshVerticalLayoutIfNeeded() {
         guard isVerticalLayout else { return }
         let scrollViews = [scrollView1, scrollView2].compactMap { $0 }

@@ -1166,6 +1166,10 @@ extension EditorWindowController {
     internal func applyLayoutOrientation(savedRange: NSRange? = nil) {
         let orientation: NSLayoutManager.TextLayoutOrientation = isVerticalLayout ? .vertical : .horizontal
 
+        // 縦書きでは非連続レイアウトを使わない (applyNonContiguousLayoutPolicy 参照)。
+        // 向きを変える前に切り替えて、以降のレイアウトが新しい方針で行われるようにする。
+        applyNonContiguousLayoutPolicy()
+
         // ページモードの場合はTextViewを再構築（setLayoutOrientationは大量テキストでフリーズするため）
         if displayMode == .page {
             guard let textDocument = self.textDocument else { return }
