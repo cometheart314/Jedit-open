@@ -139,6 +139,98 @@ class JeditTextView: NSTextView {
         }
     }
 
+    // MARK: - 文末の余白
+
+    /// 書類の末尾より先までスクロールできるようにする余白 (表示領域に対する割合)。
+    /// 一般設定 > 表示 の「文末の余白」で 0 / 0.25 / 0.5 を選ぶ。
+    private var documentEndMarginRatio: CGFloat {
+        CGFloat(UserDefaults.standard.double(forKey: UserDefaults.Keys.marginForDocumentEnd))
+    }
+
+    /// 文末の余白は連続 (ウィンドウ) 表示のときだけ効かせる。
+    /// ページ表示は用紙サイズが frame を決めるため対象外。
+    private var isDocumentEndMarginAvailable: Bool {
+        documentEndMarginRatio > 0
+            && (window?.windowController as? EditorWindowController)?.displayMode == .continuous
+    }
+
+    /// `refreshDocumentEndMargin()` が計算済みのサイズを渡している間だけ true。
+    /// setFrameSize 側で二重に余白を足さないための目印。
+    private var isApplyingDocumentEndMargin = false
+
+    /// テキストビューの大きさに文末の余白を上乗せする。
+    ///
+    /// NSTextView は本文の量に合わせて自分の frame を決めるため、末尾の行は必ず
+    /// ビューの下端 (縦書きでは左端) に張り付く。最終行を画面中ほどで編集したい、
+    /// という要求に応えるために、本文より先の空白ぶんだけ frame を大きく見せる。
+    ///
+    /// - 本文が表示領域に収まっているときは余白を足さない (収まっているのに
+    ///   スクロールできるのは不自然なため)。
+    /// - 寸法が変わらない呼び出しでは何もしない。EditorWindowController の
+    ///   updateTextViewSize は現在の frame をそのまま渡してくるので、この判定が
+    ///   ないと呼ばれるたびに余白が積み重なる。
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+
+        if !isApplyingDocumentEndMargin,
+           isDocumentEndMarginAvailable,
+           let contentSize = enclosingScrollView?.contentView.frame.size {
+            let ratio = documentEndMarginRatio
+            if layoutOrientation == .vertical {
+                // 縦書きは行が右から左へ伸びるので、余白は幅方向に足す。
+                if newSize.width != frame.width, newSize.width > contentSize.width {
+                    size.width = newSize.width + contentSize.width * ratio
+                }
+            } else {
+                if newSize.height != frame.height, newSize.height > contentSize.height {
+                    size.height = newSize.height + contentSize.height * ratio
+                }
+            }
+        }
+
+        super.setFrameSize(size)
+    }
+
+    /// 設定変更時に、いまの「文末の余白」の設定で frame を計算し直す。
+    ///
+    /// setFrameSize 側は「渡された寸法が現在の frame と違うとき」にだけ余白を足す。
+    /// 設定を切り替えた直後は本文の実寸と frame が一致していることがあり、その場合は
+    /// 通常経路では何も起きない (「なし → 1/2」の 2 回目が効かなかった原因)。
+    /// ここでは本文の実寸を測り直して目的の寸法を直接与える。レイアウトを強制するので、
+    /// ユーザー操作 (設定変更) からのみ呼ぶこと。
+    func refreshDocumentEndMargin() {
+        guard let layoutManager = layoutManager,
+              let textContainer = textContainer,
+              let contentSize = enclosingScrollView?.contentView.frame.size else { return }
+
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let inset = textContainerInset
+        let ratio = isDocumentEndMarginAvailable ? documentEndMarginRatio : 0
+
+        // usedRect は縦書きでも回転しない座標系で返るため、テキストが伸びる向きの
+        // 長さは横書き・縦書きとも used.height にあたる (実測)。縦書きではそれが
+        // frame の幅、横書きでは frame の高さに対応する。
+        let contentExtent = ceil(used.height)
+        let target: NSSize
+        if layoutOrientation == .vertical {
+            let contentWidth = contentExtent + inset.width * 2
+            let margin = contentWidth > contentSize.width ? contentSize.width * ratio : 0
+            // 表示領域より小さくはしない (縮めるとスクロールできる範囲が本文より短くなる)。
+            target = NSSize(width: max(contentWidth, contentSize.width) + margin, height: frame.height)
+        } else {
+            let contentHeight = contentExtent + inset.height * 2
+            let margin = contentHeight > contentSize.height ? contentSize.height * ratio : 0
+            target = NSSize(width: frame.width, height: max(contentHeight, contentSize.height) + margin)
+        }
+
+        guard target != frame.size else { return }
+
+        isApplyingDocumentEndMargin = true
+        setFrameSize(target)
+        isApplyingDocumentEndMargin = false
+    }
+
     // MARK: - Drawing
 
     /// 標準の背景描画に加えてラインカーソル (現在行ハイライト) を描く。

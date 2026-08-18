@@ -76,6 +76,10 @@ extension UserDefaults {
         // Save As
         static let useSaveAs = "useSaveAs"
 
+        /// 文末の余白 (書類末尾の先までスクロールできる量)。
+        /// 表示領域に対する割合 (0.0 = なし / 0.25 = 1/4 ページ / 0.5 = 1/2 ページ)。
+        static let marginForDocumentEnd = "marginForDocumentEnd"
+
         // Line Cursor (現在行ハイライト)
         static let lineCursorEnabled = "lineCursorEnabled"
         /// ハイライト色の種類 (LineCursorColor の rawValue)
@@ -155,6 +159,8 @@ extension UserDefaults {
             Keys.openMarkdownAsPlainText: false,
             // Save As
             Keys.useSaveAs: false,
+            // 文末の余白
+            Keys.marginForDocumentEnd: 0.0,
             // Line Cursor
             Keys.lineCursorEnabled: false,
             Keys.lineCursorColor: LineCursorColor.gray.rawValue,

@@ -42,6 +42,7 @@ class GeneralPreferencesViewController: NSViewController {
     @IBOutlet weak var appearancePopupButton: NSPopUpButton!
     @IBOutlet weak var richTextAlwaysUsesLightModeCheckBox: NSButton!
     @IBOutlet weak var dateFormatPopupButton: NSPopUpButton!
+    @IBOutlet weak var endMarginPopupButton: NSPopUpButton!
     @IBOutlet weak var timeFormatPopupButton: NSPopUpButton!
     @IBOutlet weak var dateFormatField: NSTextField!  // プレビュー表示、カスタム時のみ編集可能
     @IBOutlet weak var timeFormatField: NSTextField!  // プレビュー表示、カスタム時のみ編集可能
@@ -223,6 +224,9 @@ class GeneralPreferencesViewController: NSViewController {
         timeFormatPopupButton?.selectItem(withTag: timeFormatType)
         updateTimeFormatDisplay()
 
+        // End Margin (文末の余白)
+        endMarginPopupButton?.selectItem(withTag: Self.endMarginTag(for: defaults.double(forKey: UserDefaults.Keys.marginForDocumentEnd)))
+
         // Text Editing Options
         checkSpellingAsYouTypeCheckBox?.state = defaults.bool(forKey: UserDefaults.Keys.checkSpellingAsYouType) ? .on : .off
         checkGrammarWithSpellingCheckBox?.state = defaults.bool(forKey: UserDefaults.Keys.checkGrammarWithSpelling) ? .on : .off
@@ -284,6 +288,23 @@ class GeneralPreferencesViewController: NSViewController {
 
         // 外観を即座に適用
         AppDelegate.applyAppearance(selectedTag)
+    }
+
+    /// ポップアップの tag (0/1/2) と、保存する割合 (0 / 0.25 / 0.5) の対応。
+    private static let endMarginRatios: [Int: Double] = [0: 0.0, 1: 0.25, 2: 0.5]
+
+    /// 保存された割合に対応するポップアップの tag。既定値以外が入っていても最も近いものを選ぶ。
+    private static func endMarginTag(for ratio: Double) -> Int {
+        if ratio > 0.4 { return 2 }
+        if ratio > 0.2 { return 1 }
+        return 0
+    }
+
+    @IBAction func endMarginPopupSelected(_ sender: Any) {
+        guard let popup = sender as? NSPopUpButton else { return }
+        let ratio = Self.endMarginRatios[popup.selectedTag()] ?? 0.0
+        defaults.set(ratio, forKey: UserDefaults.Keys.marginForDocumentEnd)
+        NotificationCenter.default.post(name: .endMarginPreferenceDidChange, object: nil)
     }
 
     @IBAction func richTextAlwaysUsesLightModeChanged(_ sender: Any) {
@@ -480,6 +501,7 @@ class GeneralPreferencesViewController: NSViewController {
         defaults.set(0, forKey: UserDefaults.Keys.timeFormatType)
         defaults.set("yyyy-MM-dd", forKey: UserDefaults.Keys.customDateFormat)
         defaults.set("HH:mm:ss", forKey: UserDefaults.Keys.customTimeFormat)
+        defaults.set(0.0, forKey: UserDefaults.Keys.marginForDocumentEnd)
 
         // Update UI
         appearancePopupButton?.selectItem(withTag: 0)
@@ -488,6 +510,8 @@ class GeneralPreferencesViewController: NSViewController {
         timeFormatPopupButton?.selectItem(withTag: 0)
         updateDateFormatDisplay()
         updateTimeFormatDisplay()
+        endMarginPopupButton?.selectItem(withTag: 0)
+        NotificationCenter.default.post(name: .endMarginPreferenceDidChange, object: nil)
 
         // Apply appearance change
         AppDelegate.applyAppearance(0)
@@ -682,4 +706,8 @@ class GeneralPreferencesViewController: NSViewController {
 
 extension Notification.Name {
     static let textEditingPreferencesDidChange = Notification.Name("textEditingPreferencesDidChange")
+
+    /// 一般設定 > 表示 の「文末の余白」が変わったときに送信される。
+    /// 開いている書類のテキストビューに新しい余白を反映させるために使う。
+    static let endMarginPreferenceDidChange = Notification.Name("endMarginPreferenceDidChange")
 }

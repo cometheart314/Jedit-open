@@ -15,6 +15,7 @@
                 <outlet property="dataDetectorsCheckBox" destination="chk-data-001" id="out-data-001"/>
                 <outlet property="dateFormatField" destination="VTJ-q7-DRs" id="dff-out-con"/>
                 <outlet property="dateFormatPopupButton" destination="juc-dQ-EgR" id="dfp-out-con"/>
+                <outlet property="endMarginPopupButton" destination="pop-endmargin-001" id="out-endmargin-001"/>
                 <outlet property="openMarkdownAsPlainTextCheckBox" destination="chk-md-plain-001" id="out-md-plain-001"/>
                 <outlet property="useSaveAsCheckBox" destination="chk-saveas-001" id="out-saveas-001"/>
                 <outlet property="lineCursorCheckBox" destination="chk-linecur-001" id="out-linecur-001"/>
@@ -312,6 +313,33 @@
                                             <action selector="timeFormatFieldChanged:" target="-2" id="tff-act-con"/>
                                         </connections>
                                     </textField>
+                                    <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" fixedFrame="YES" setsMaxLayoutWidthAtFirstLayout="YES" translatesAutoresizingMaskIntoConstraints="NO" id="lbl-endmargin-001">
+                                        <rect key="frame" x="15" y="245" width="119" height="17"/>
+                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                        <textFieldCell key="cell" sendsActionOnEndEditing="YES" alignment="right" title="End Margin" id="cel-endmargin-lbl">
+                                            <font key="font" metaFont="system"/>
+                                            <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
+                                            <color key="backgroundColor" name="controlColor" catalog="System" colorSpace="catalog"/>
+                                        </textFieldCell>
+                                    </textField>
+                                    <popUpButton verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="pop-endmargin-001">
+                                        <rect key="frame" x="137" y="240" width="160" height="26"/>
+                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                        <popUpButtonCell key="cell" type="push" title="None" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="itm-endmargin-none" id="cel-endmargin-pop">
+                                            <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                                            <font key="font" metaFont="message"/>
+                                            <menu key="menu" id="mnu-endmargin-001">
+                                                <items>
+                                                    <menuItem title="None" state="on" id="itm-endmargin-none"/>
+                                                    <menuItem title="Quarter Page" tag="1" id="itm-endmargin-quarter"/>
+                                                    <menuItem title="Half Page" tag="2" id="itm-endmargin-half"/>
+                                                </items>
+                                            </menu>
+                                        </popUpButtonCell>
+                                        <connections>
+                                            <action selector="endMarginPopupSelected:" target="-2" id="act-endmargin-001"/>
+                                        </connections>
+                                    </popUpButton>
                                     <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="9VD-Bk-9Oy">
                                         <rect key="frame" x="17" y="17" width="167" height="24"/>
                                         <buttonCell key="cell" type="push" title="Revert to Defaults" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="SZ2-ed-H23">

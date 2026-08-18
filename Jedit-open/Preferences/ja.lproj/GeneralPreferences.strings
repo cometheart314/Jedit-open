@@ -126,3 +126,18 @@
 
 /* Class = "NSTextFieldCell"; title = "Appearance"; ObjectID = "y8s-KY-4tH"; */
 "y8s-KY-4tH.title" = "外観";
+
+/* Class = "NSTextFieldCell"; title = "End Margin"; ObjectID = "cel-endmargin-lbl"; */
+"cel-endmargin-lbl.title" = "文末の余白";
+
+/* Class = "NSPopUpButtonCell"; title = "None"; ObjectID = "cel-endmargin-pop"; */
+"cel-endmargin-pop.title" = "なし";
+
+/* Class = "NSMenuItem"; title = "None"; ObjectID = "itm-endmargin-none"; */
+"itm-endmargin-none.title" = "なし";
+
+/* Class = "NSMenuItem"; title = "Quarter Page"; ObjectID = "itm-endmargin-quarter"; */
+"itm-endmargin-quarter.title" = "1/4 ページ";
+
+/* Class = "NSMenuItem"; title = "Half Page"; ObjectID = "itm-endmargin-half"; */
+"itm-endmargin-half.title" = "1/2 ページ";

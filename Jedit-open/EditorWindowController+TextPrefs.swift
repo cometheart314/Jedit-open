@@ -43,6 +43,24 @@ extension EditorWindowController {
             name: .lineCursorPreferenceDidChange,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(endMarginPreferenceDidChange(_:)),
+            name: .endMarginPreferenceDidChange,
+            object: nil
+        )
+    }
+
+    /// 「文末の余白」設定の変更通知ハンドラ。
+    /// 余白は JeditTextView が自分の frame に上乗せするので、各テキストビューに
+    /// 計算し直させる。連続 (ウィンドウ) 表示のみ対象。
+    @objc internal func endMarginPreferenceDidChange(_ notification: Notification) {
+        guard displayMode == .continuous else { return }
+        for scrollView in [scrollView1, scrollView2].compactMap({ $0 }) where !scrollView.isHidden {
+            guard let textView = scrollView.documentView as? JeditTextView else { continue }
+            textView.refreshDocumentEndMargin()
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
     }
 
     @objc internal func textEditingPreferencesDidChange(_ notification: Notification) {
