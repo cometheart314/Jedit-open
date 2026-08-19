@@ -35,6 +35,16 @@ class PrintPageView: NSView {
     private let printInfo: NSPrintInfo
     private let isVerticalLayout: Bool
 
+    /// 「選択部分」印刷用の選択範囲 (textStorage 上の範囲)。
+    /// 選択が無い場合は nil で、印刷パネルにも「選択部分」は表示されない。
+    private let selectionRange: NSRange?
+    /// 再レイアウト時に必要になるレイアウト用パラメータ
+    private let defaultFont: NSFont?
+    private let defaultTextColor: NSColor?
+    private let lineBreakingType: Int
+    /// 現在のレイアウトが選択部分のみで組まれているか
+    private var laidOutSelectionOnly: Bool = false
+
     // ページ設定
     private let pageWidth: CGFloat
     private let pageHeight: CGFloat
@@ -75,6 +85,8 @@ class PrintPageView: NSView {
 
     struct Configuration {
         let textStorage: NSTextStorage
+        /// 「選択部分」を選んだときに印刷する範囲。nil なら選択部分印刷は無効
+        var selectionRange: NSRange? = nil
         let printInfo: NSPrintInfo
         let isVerticalLayout: Bool
         let headerAttributedString: NSAttributedString?
@@ -98,6 +110,10 @@ class PrintPageView: NSView {
 
     init(configuration: Configuration) {
         self.textStorage = configuration.textStorage
+        self.selectionRange = configuration.selectionRange
+        self.defaultFont = configuration.defaultFont
+        self.defaultTextColor = configuration.defaultTextColor
+        self.lineBreakingType = configuration.lineBreakingType
         self.printInfo = configuration.printInfo
         self.isVerticalLayout = configuration.isVerticalLayout
         self.headerAttributedString = configuration.headerAttributedString
@@ -146,11 +162,9 @@ class PrintPageView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
 
         // テキストのレイアウトを実行
-        setupLayout(
-            defaultFont: configuration.defaultFont,
-            defaultTextColor: configuration.defaultTextColor,
-            lineBreakingType: configuration.lineBreakingType
-        )
+        // (印刷パネルで「選択部分」が選ばれた場合は knowsPageRange で組み直す)
+        laidOutSelectionOnly = isSelectionOnlyRequested
+        setupLayout(selectionOnly: laidOutSelectionOnly)
     }
 
     required init?(coder: NSCoder) {
@@ -159,11 +173,11 @@ class PrintPageView: NSView {
 
     // MARK: - Layout Setup
 
-    private func setupLayout(defaultFont: NSFont?, defaultTextColor: NSColor?, lineBreakingType: Int) {
+    private func setupLayout(selectionOnly: Bool) {
         // 印刷用テキストストレージを作成（禁則処理対応のJOTextStorageを使用）
         // Note: layoutManagerはtextStorageを弱参照で保持するため、インスタンス変数で保持する
         let storage = JOTextStorage()
-        storage.append(NSAttributedString(attributedString: textStorage))
+        storage.append(NSAttributedString(attributedString: sourceAttributedString(selectionOnly: selectionOnly)))
         storage.setLineBreakingType(lineBreakingType)
         storage.setKinsokuParamsFromDefaults()
         self.printTextStorage = storage
@@ -294,8 +308,61 @@ class PrintPageView: NSView {
     }
 
     override func knowsPageRange(_ range: NSRangePointer) -> Bool {
+        // 印刷パネルで「選択部分」が切り替えられた場合はここで組み直す。
+        // 印刷パネルはビューの生成後に表示されるため、init 時点の
+        // レイアウトでは切り替えを反映できない。
+        let selectionOnly = isSelectionOnlyRequested
+        if selectionOnly != laidOutSelectionOnly {
+            rebuildLayout(selectionOnly: selectionOnly)
+        }
         range.pointee = NSRange(location: 1, length: numberOfPages)
         return true
+    }
+
+    // MARK: - Selection Printing
+
+    private static let selectionOnlyKey = NSPrintInfo.AttributeKey.selectionOnly.rawValue
+
+    /// 印刷パネルで「選択部分」が選ばれているか
+    private var isSelectionOnlyRequested: Bool {
+        guard selectionRange != nil else { return false }
+        // NSPrintOperation がパネルの選択を書き戻す printInfo を優先して見る
+        let info = NSPrintOperation.current?.printInfo ?? printInfo
+        let value = info.dictionary()[PrintPageView.selectionOnlyKey]
+        return (value as? NSNumber)?.boolValue ?? false
+    }
+
+    /// レイアウト対象の文字列 (全文 or 選択部分)
+    private func sourceAttributedString(selectionOnly: Bool) -> NSAttributedString {
+        guard selectionOnly,
+              let range = selectionRange,
+              range.length > 0,
+              NSMaxRange(range) <= textStorage.length else {
+            return textStorage
+        }
+        return textStorage.attributedSubstring(from: range)
+    }
+
+    /// 印刷対象範囲が変わったときにページを組み直す
+    private func rebuildLayout(selectionOnly: Bool) {
+        // 既存のコンテナを layoutManager から外す
+        while !textContainers.isEmpty {
+            layoutManager.removeTextContainer(at: textContainers.count - 1)
+            textContainers.removeLast()
+        }
+        // Note: tempTextViews は解放しない。縦書き用の NSTextView は
+        // 外したコンテナを保持しており、印刷中に解放するとレイアウト方向の
+        // 内部状態が壊れるため、印刷操作が終わるまで保持したままにする。
+        printTextStorage?.removeLayoutManager(layoutManager)
+        printTextStorage = nil
+
+        setupLayout(selectionOnly: selectionOnly)
+        laidOutSelectionOnly = selectionOnly
+
+        // 色オプションが「黒文字・白背景」なら新しいストレージにも適用し直す
+        if let ctrl = accessoryController, ctrl.colorOption == 2 {
+            forceBlackText()
+        }
     }
 
     override func rectForPage(_ page: Int) -> NSRect {

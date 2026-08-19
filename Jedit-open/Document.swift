@@ -1864,10 +1864,22 @@ class Document: NSDocument {
         // ビューのロードを強制（プロパティアクセスのため）
         _ = accessoryController.view
 
+        // 「選択部分」印刷用の選択範囲を取得する。
+        // 書類比較などで textView が独自のテキストストレージを表示している場合は
+        // 範囲が対応しないので選択部分印刷を無効にする。
+        let selectionRange: NSRange? = {
+            guard let textView = windowController.currentTextView(),
+                  textView.textStorage === config.textStorage else { return nil }
+            let range = textView.selectedRange()
+            guard range.length > 0, NSMaxRange(range) <= config.textStorage.length else { return nil }
+            return range
+        }()
+
         // PrintPageViewを作成（ヘッダー・フッター付きのカスタム印刷ビュー）
         // printInfoの更新を反映するため、configのprintInfoを上書き
         let updatedConfig = PrintPageView.Configuration(
             textStorage: config.textStorage,
+            selectionRange: selectionRange,
             printInfo: printInfo,
             isVerticalLayout: config.isVerticalLayout,
             headerAttributedString: config.headerAttributedString,
@@ -1904,6 +1916,11 @@ class Document: NSDocument {
 
         // アクセサリコントローラを印刷パネルに追加
         printOperation.printPanel.addAccessoryController(accessoryController)
+
+        // 選択範囲があるときだけ印刷パネルに「選択部分」を表示する
+        if selectionRange != nil {
+            printOperation.printPanel.options.insert(.showsPrintSelection)
+        }
 
         // 印刷操作中にアクセサリコントローラを保持
         self.printAccessoryController = accessoryController
