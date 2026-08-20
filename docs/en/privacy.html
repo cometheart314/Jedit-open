@@ -29,19 +29,13 @@
       <li>Location data</li>
       <li>Contacts or calendar data</li>
       <li>Document contents</li>
+      <li>Usage statistics such as how often the application is launched</li>
     </ul>
   </section>
 
   <section>
     <h2>Network Communication</h2>
-    <p>Jedit connects to a server at launch to check for in-app messages. During this communication:</p>
-    <ul>
-      <li>Only standard HTTP requests are sent</li>
-      <li>No document contents or personal information are transmitted</li>
-      <li>For usage statistics, a hashed (irreversibly transformed) version of the access IP address is recorded</li>
-      <li>The original IP address cannot be recovered from the hashed data</li>
-      <li>This information is used solely to count daily unique users</li>
-    </ul>
+    <p>Jedit does not connect to the developer's servers. It never records application launches or transmits usage statistics. The network is used only to fetch an image when a Markdown document references one at an external URL, so that it can be displayed.</p>
   </section>
 
   <section>
@@ -59,7 +53,7 @@
     <p>For privacy-related inquiries, please contact Artman21 User Support at <a href="mailto:support@artman21.co.jp">support@artman21.co.jp</a>.</p>
   </section>
 
-  <p style="margin-top: 48px; font-size: 13px; color: #888;">Last updated: March 31, 2026</p>
+  <p style="margin-top: 48px; font-size: 13px; color: #888;">Last updated: August 20, 2026</p>
 </main>
 <footer>
   <p>&copy; 2026 Satoshi Matsumoto. All rights reserved.</p>
