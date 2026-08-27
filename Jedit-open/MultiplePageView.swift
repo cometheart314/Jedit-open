@@ -37,6 +37,17 @@ class MultiplePageView: NSView {
     var pageMargin: CGFloat = 72.0  // 1インチ（後方互換性のため残す）
     var pageSeparatorHeight: CGFloat = 20.0
 
+    /// ページ設定の「スケール」(100% = 1.0)。
+    /// 用紙サイズと余白は物理サイズのまま、本文領域だけを 1/scale に広げて
+    /// scale 倍で描画する（印刷時の PrintPageView と同じ意味づけ）。
+    var printScale: CGFloat = 1.0 {
+        didSet {
+            if oldValue != printScale {
+                needsDisplay = true
+            }
+        }
+    }
+
     // 個別マージン（printInfoから設定）
     var topMargin: CGFloat = 72.0
     var bottomMargin: CGFloat = 72.0
@@ -266,8 +277,11 @@ class MultiplePageView: NSView {
         // 末尾の行がクリップされたり、編集後のページ再フローでページ境界の行が
         // 移動して見える現象の原因になっていた。height 側の補正は廃止する。
         let padding: CGFloat = 5.0  // NSTextContainer.lineFragmentPadding のデフォルト値
-        let pageContentWidth = pageWidth - leftMargin - rightMargin
-        let pageContentHeight = pageHeight - topMargin - bottomMargin
+        // スケールが 100% 未満なら 1 ページに収まる本文が増えるよう、
+        // 本文領域を 1/scale に広げる（テキストビュー側は scale 倍で縮小表示する）。
+        let scale = (printScale.isFinite && printScale > 0) ? printScale : 1.0
+        let pageContentWidth = (pageWidth - leftMargin - rightMargin) / scale
+        let pageContentHeight = (pageHeight - topMargin - bottomMargin) / scale
         if isVerticalLayout {
             // swap 後: container.width = ページ縦方向 (行方向、+padding*2)
             //          container.height = ページ横方向 (行直交方向、+0)
@@ -390,6 +404,26 @@ class MultiplePageView: NSView {
             lineNumberColor: lineNumberColor,
             lineNumberRightMargin: LineNumberDrawer.defaultRightMargin
         )
-        LineNumberDrawer.drawLineNumbers(info: info, forPageNumber: pageNumber, in: pageRect, docRect: docRect)
+
+        // 行番号は layoutManager の座標 (= スケール適用前の論理座標) で算出されるため、
+        // テキストビューと同じ倍率の座標系に入って描画する。
+        // scale が 1.0 のときは単なる平行移動なので従来と同じ出力になる。
+        let scale = (printScale.isFinite && printScale > 0) ? printScale : 1.0
+        NSGraphicsContext.current?.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: pageRect.minX, yBy: pageRect.minY)
+        transform.scale(by: scale)
+        transform.concat()
+
+        let scaledPageRect = NSRect(x: 0, y: 0,
+                                    width: pageWidth / scale,
+                                    height: pageHeight / scale)
+        let scaledDocRect = NSRect(x: leftMargin / scale,
+                                   y: topMargin / scale,
+                                   width: (pageWidth - leftMargin - rightMargin) / scale,
+                                   height: (pageHeight - topMargin - bottomMargin) / scale)
+        LineNumberDrawer.drawLineNumbers(info: info, forPageNumber: pageNumber, in: scaledPageRect, docRect: scaledDocRect)
+
+        NSGraphicsContext.current?.restoreGraphicsState()
     }
 }

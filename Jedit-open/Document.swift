@@ -1796,7 +1796,7 @@ class Document: NSDocument {
     override func runPageLayout(_ sender: Any?) {
         #if DEBUG
         Swift.print("=== runPageLayout called ===")
-        Swift.print("Before: paperSize=\(self.printInfo.paperSize), orientation=\(self.printInfo.orientation.rawValue)")
+        Swift.print("Before: paperSize=\(self.printInfo.paperSize), orientation=\(self.printInfo.orientation.rawValue), scale=\(self.printInfo.scalingFactor)")
         #endif
 
         // NSPageLayout を作成してモーダルで表示
@@ -1818,6 +1818,7 @@ class Document: NSDocument {
         Swift.print("After: paperSize=\(self.printInfo.paperSize), orientation=\(self.printInfo.orientation.rawValue)")
         Swift.print("topMargin=\(self.printInfo.topMargin), bottomMargin=\(self.printInfo.bottomMargin)")
         Swift.print("leftMargin=\(self.printInfo.leftMargin), rightMargin=\(self.printInfo.rightMargin)")
+        Swift.print("scalingFactor=\(self.printInfo.scalingFactor)")
         #endif
 
         // OKボタンが押された場合のみ通知

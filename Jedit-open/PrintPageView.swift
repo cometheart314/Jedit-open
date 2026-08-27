@@ -48,6 +48,12 @@ class PrintPageView: NSView {
     // ページ設定
     private let pageWidth: CGFloat
     private let pageHeight: CGFloat
+    /// ページ設定の「スケール」(100% = 1.0)。
+    /// AppKit は knowsPageRange/rectForPage を自前実装したビューには
+    /// NSPrintInfo.scalingFactor を適用しないため、Jedit 側で自前に適用する。
+    /// 余白は用紙上の物理サイズのまま固定し、本文領域だけを 1/scale に広げて
+    /// scale 倍で描画する (= AppKit 標準のページ分割と同じ意味づけ)。
+    private let printScale: CGFloat
     private let topMargin: CGFloat
     private let bottomMargin: CGFloat
     private let leftMargin: CGFloat
@@ -130,6 +136,10 @@ class PrintPageView: NSView {
         self.lineNumberColor = configuration.lineNumberColor
         self.originalInvisibleOptions = configuration.invisibleCharacterOptions
 
+        // ページ設定のスケール（0 や異常値は 100% として扱う）
+        let rawScale = configuration.printInfo.scalingFactor
+        self.printScale = (rawScale.isFinite && rawScale > 0) ? min(max(rawScale, 0.05), 10.0) : 1.0
+
         // ページサイズ（printInfoから取得）
         self.pageWidth = configuration.printInfo.paperSize.width
         self.pageHeight = configuration.printInfo.paperSize.height
@@ -198,14 +208,18 @@ class PrintPageView: NSView {
 
         // テキストコンテナのサイズを計算
         let padding: CGFloat = 5.0  // NSTextContainer.lineFragmentPadding のデフォルト値
+        // スケールが 100% 未満なら 1 ページに収まる本文が増えるよう、
+        // 本文領域を 1/scale に広げてレイアウトする（描画時に scale 倍で縮小する）。
+        let contentAcross = (pageWidth - leftMargin - rightMargin) / printScale   // ページ横方向
+        let contentDown = (pageHeight - topMargin - bottomMargin) / printScale    // ページ縦方向
         let containerWidth: CGFloat
         let containerHeight: CGFloat
         if isVerticalLayout {
-            containerWidth = pageHeight - topMargin - bottomMargin + (padding * 2)
-            containerHeight = pageWidth - leftMargin - rightMargin + (padding * 2)
+            containerWidth = contentDown + (padding * 2)
+            containerHeight = contentAcross + (padding * 2)
         } else {
-            containerWidth = pageWidth - leftMargin - rightMargin + (padding * 2)
-            containerHeight = pageHeight - topMargin - bottomMargin + (padding * 2)
+            containerWidth = contentAcross + (padding * 2)
+            containerHeight = contentDown + (padding * 2)
         }
 
         // テキストが空の場合は1ページのみ
@@ -414,13 +428,30 @@ class PrintPageView: NSView {
         bgColor.setFill()
         pageRect.fill()
 
-        // ドキュメント領域（マージン内）
+        // ドキュメント領域（マージン内、用紙上の物理座標）
         let docRect = NSRect(
             x: pageRect.minX + leftMargin,
             y: pageRect.minY + topMargin,
             width: pageWidth - leftMargin - rightMargin,
             height: pageHeight - topMargin - bottomMargin
         )
+
+        // ここから本文・行番号はスケール適用後の座標系で描画する。
+        // 物理座標 = pageRect.origin + printScale * 論理座標 になるよう CTM を組む。
+        // scale が 1.0 のときは単なる平行移動なので従来と完全に同じ出力になる。
+        let scaledPageRect = NSRect(x: 0, y: 0,
+                                    width: pageWidth / printScale,
+                                    height: pageHeight / printScale)
+        let scaledDocRect = NSRect(x: leftMargin / printScale,
+                                   y: topMargin / printScale,
+                                   width: (pageWidth - leftMargin - rightMargin) / printScale,
+                                   height: (pageHeight - topMargin - bottomMargin) / printScale)
+
+        NSGraphicsContext.current?.saveGraphicsState()
+        let pageTransform = NSAffineTransform()
+        pageTransform.translateX(by: pageRect.minX, yBy: pageRect.minY)
+        pageTransform.scale(by: printScale)
+        pageTransform.concat()
 
         // テキストを描画
         let textContainer = textContainers[pageIndex]
@@ -445,7 +476,7 @@ class PrintPageView: NSView {
                 NSGraphicsContext.current?.saveGraphicsState()
 
                 let transform = NSAffineTransform()
-                transform.translateX(by: docRect.maxX, yBy: docRect.minY)
+                transform.translateX(by: scaledDocRect.maxX, yBy: scaledDocRect.minY)
                 transform.rotate(byDegrees: 90)
                 transform.concat()
 
@@ -475,10 +506,10 @@ class PrintPageView: NSView {
                 restoreAttachments(hiddenAttachments)
 
                 // 3. 添付画像を回転なしで正しい向きに描画
-                drawAttachmentsForVerticalLayout(glyphRange: glyphRange, padding: padding, docRect: docRect)
+                drawAttachmentsForVerticalLayout(glyphRange: glyphRange, padding: padding, docRect: scaledDocRect)
             } else {
                 // 横書き：通常の描画
-                let textOrigin = NSPoint(x: docRect.minX - padding, y: docRect.minY - padding)
+                let textOrigin = NSPoint(x: scaledDocRect.minX - padding, y: scaledDocRect.minY - padding)
                 layoutManager.drawBackground(forGlyphRange: glyphRange, at: textOrigin)
                 layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: textOrigin)
 
@@ -528,8 +559,12 @@ class PrintPageView: NSView {
                 lineNumberRightMargin: LineNumberDrawer.defaultRightMargin,
                 textContainerPadding: 5.0  // NSTextContainer.lineFragmentPadding
             )
-            LineNumberDrawer.drawLineNumbers(info: lineNumberInfo, forPageNumber: pageIndex, in: pageRect, docRect: docRect)
+            LineNumberDrawer.drawLineNumbers(info: lineNumberInfo, forPageNumber: pageIndex, in: scaledPageRect, docRect: scaledDocRect)
         }
+
+        // スケール適用後の座標系はここまで。
+        // ヘッダー・フッターは用紙上の物理サイズのまま描画する（余白と同じ扱い）。
+        NSGraphicsContext.current?.restoreGraphicsState()
 
         // ヘッダーの描画（アクセサリコントローラの設定に基づく）
         let shouldDrawHeader = accessoryController?.printHeader ?? true

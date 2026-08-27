@@ -526,7 +526,10 @@ extension EditorWindowController {
 
                     if isPageMode {
                         // ページモードでの調整（縦書き: topMarginを使用）
-                        adjustedCaretY += textView.frame.origin.y - pageTopMargin
+                        // caretY は layoutManager の論理座標なので、ページ設定の
+                        // スケールで用紙上の物理座標に直してからページ内位置を足す
+                        adjustedCaretY = adjustedCaretY * pagePrintScale
+                            + textView.frame.origin.y - pageTopMargin
                     }
 
                     verticalRuler.caretPosition = adjustedCaretY
@@ -559,7 +562,10 @@ extension EditorWindowController {
                     var adjustedCaretX = caretX - lineFragmentPadding
                     if isPageMode {
                         // ページモードでの調整（横書き: leftMarginを使用）
-                        adjustedCaretX += textView.frame.origin.x - pageLeftMargin
+                        // caretX は layoutManager の論理座標なので、ページ設定の
+                        // スケールで用紙上の物理座標に直してからページ内位置を足す
+                        adjustedCaretX = adjustedCaretX * pagePrintScale
+                            + textView.frame.origin.x - pageLeftMargin
                     }
                     horizontalRuler.caretPosition = adjustedCaretX
                 }

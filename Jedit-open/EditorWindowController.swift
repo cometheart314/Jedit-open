@@ -182,6 +182,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         return (printInfo.leftMargin + printInfo.rightMargin) / 2.0
     }
 
+    /// ページ設定の「スケール」(100% = 1.0)。
+    /// 用紙サイズ・余白は物理サイズのまま、本文だけをこの倍率で縮小/拡大表示する。
+    var pagePrintScale: CGFloat {
+        let raw = textDocument?.printInfo.scalingFactor ?? 1.0
+        return (raw.isFinite && raw > 0) ? min(max(raw, 0.05), 10.0) : 1.0
+    }
+
     var pageTopMargin: CGFloat {
         textDocument?.printInfo.topMargin ?? 72.0
     }
@@ -2330,6 +2337,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             pagesView.pageWidth = pageWidth
             pagesView.pageHeight = pageHeight
             pagesView.pageMargin = pageMargin
+            pagesView.printScale = pagePrintScale
             // 個別マージンを設定（printInfoから取得）
             pagesView.topMargin = pageTopMargin
             pagesView.bottomMargin = pageBottomMargin
@@ -2375,6 +2383,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             pagesView.pageWidth = pageWidth
             pagesView.pageHeight = pageHeight
             pagesView.pageMargin = pageMargin
+            pagesView.printScale = pagePrintScale
             // 個別マージンを設定（printInfoから取得）
             pagesView.topMargin = pageTopMargin
             pagesView.bottomMargin = pageBottomMargin
@@ -2599,6 +2608,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             textView.setLayoutOrientation(isVerticalLayout ? .vertical : .horizontal)
             // ImageResizeControllerを設定
             textView.imageResizeController = imageResizeController
+            // ページ設定のスケールを反映（frame は物理サイズ、bounds は論理サイズ）
+            applyPrintScale(to: textView, pagesView: pagesView)
 
             textContainers.append(textContainer)
             textViews.append(textView)
@@ -2841,7 +2852,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             case .paperWidth:
                 // 用紙高さ（マージンを除く）を1行の高さとする
                 // lineFragmentPadding分を加算して正確な用紙幅位置で折り返す
-                lineHeight = pageHeight - pageTopMargin - pageBottomMargin + (padding * 2)
+                // ページ設定のスケール分だけ 1 行に入る文字数が増える（印刷結果と揃える）
+                lineHeight = (pageHeight - pageTopMargin - pageBottomMargin) / pagePrintScale + (padding * 2)
             case .windowWidth:
                 // ウィンドウ高さを1行の高さとする。
                 // containerInset 分だけ引けば、lineFragmentPadding 分は
@@ -2911,7 +2923,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             case .paperWidth:
                 // 用紙幅（マージンを除く）
                 // lineFragmentPadding分を加算して正確な用紙幅位置で折り返す
-                lineWidth = pageWidth - pageLeftMargin - pageRightMargin + (padding * 2)
+                // ページ設定のスケール分だけ 1 行に入る文字数が増える（印刷結果と揃える）
+                lineWidth = (pageWidth - pageLeftMargin - pageRightMargin) / pagePrintScale + (padding * 2)
             case .windowWidth:
                 // ウィンドウ幅に収める。
                 // containerInset 分だけ引けば、lineFragmentPadding 分は
@@ -3527,6 +3540,24 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     }
 
     /// 全テキストビューのフレームとレイアウト方向を更新
+    /// ページ表示モードでページ設定のスケールをテキストビューに反映する。
+    ///
+    /// frame は用紙上の物理サイズ (documentRect) のまま、bounds を 1/scale の
+    /// 論理サイズにすることで、テキストコンテナ (documentSizeInPage も 1/scale)
+    /// の内容が scale 倍で描画される。印刷時の PrintPageView と同じ見え方になる。
+    func applyPrintScale(to textView: NSTextView, pagesView: MultiplePageView) {
+        let scale = pagesView.printScale
+        let frameSize = textView.frame.size
+        guard scale.isFinite, scale > 0,
+              frameSize.width > 0, frameSize.height > 0 else { return }
+        let logicalSize = NSSize(width: frameSize.width / scale,
+                                 height: frameSize.height / scale)
+        if abs(textView.bounds.size.width - logicalSize.width) > 0.01
+            || abs(textView.bounds.size.height - logicalSize.height) > 0.01 {
+            textView.setBoundsSize(logicalSize)
+        }
+    }
+
     func updateAllTextViewFrames(for target: ScrollViewTarget) {
         let textViews: [NSTextView]
         let pagesView: MultiplePageView?
@@ -3550,6 +3581,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             if tv.layoutOrientation != orientation {
                 tv.setLayoutOrientation(orientation)
             }
+            // frame 更新で bounds も追随するため、スケールを再適用する
+            applyPrintScale(to: tv, pagesView: pagesView)
             // 非表示だったテキストビューを表示
             if tv.isHidden {
                 tv.isHidden = false
