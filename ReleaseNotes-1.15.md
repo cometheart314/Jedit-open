@@ -55,3 +55,31 @@ Other
 
 - b4042ea でネットワーク経由の利用状況集計を完全に廃止し、docs/{ja,en}/privacy.html も更新済み。
   App Store Connect のプライバシー申告が旧記載のままなら見直すこと。
+
+## プロモーションテキスト (170 文字上限 / ビルド差し替えなしで更新可)
+
+日本語 (推奨・106 文字):
+
+```
+軽快に使える無料の日本語テキストエディタ。今回は選択範囲だけの一括置換と印刷に対応し、ページ設定の「スケール」が印刷・ページ表示に正しく反映されるようになりました。文末の余白で最終行も画面の中ほどで編集できます。
+```
+
+日本語 代替 (更新内容を先頭に・112 文字):
+
+```
+選択した範囲だけを一括置換・印刷できるようになりました。ページ設定の「スケール」が印刷とページ表示に反映されるようになり、縮小印刷が思いどおりに。文末の余白で最終行も画面の中ほどで編集できます。無料の日本語テキストエディタ。
+```
+
+English (推奨・163 字):
+
+```
+A free, fast text editor for macOS. New: replace and print within a selection, Page Setup scale that actually applies, and End Margin for room after the last line.
+```
+
+English 代替 (168 字):
+
+```
+Free text editor for macOS. Replace and print just what you selected, Page Setup scaling applies to printing and page view, and End Margin lets you scroll past the end.
+```
+
+対応する Jedit Pro のリリースは 1.03 (2608027.0)。
