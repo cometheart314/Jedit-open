@@ -464,6 +464,27 @@ extension EditorWindowController {
         return nil
     }
 
+    /// カーソルのあるテキストビューを返す。
+    /// サイドバーやパネルにフォーカスが移っていて firstResponder がテキストビューでない場合は、
+    /// 最後にフォーカスを持っていたテキストビューを返す（スプリット時に左右どちらのペインで
+    /// 操作していたかを保つため）。それも使えなければ currentTextView() にフォールバックする。
+    func focusedOrLastFocusedTextView() -> NSTextView? {
+        if let responder = window?.firstResponder as? NSTextView,
+           isUsableEditorTextView(responder) {
+            return responder
+        }
+        if let last = lastFocusedTextView, isUsableEditorTextView(last) {
+            return last
+        }
+        return currentTextView()
+    }
+
+    /// このウィンドウで現在編集に使える（表示中の）テキストビューかどうか
+    private func isUsableEditorTextView(_ textView: NSTextView) -> Bool {
+        guard textView.window === window, textView.superview != nil else { return false }
+        return !textView.isHiddenOrHasHiddenAncestor
+    }
+
     /// 指定範囲（またはnilで全文）に行間設定を適用（Undo/Redo対応）
     internal func applyLineSpacingToRange(_ data: LineSpacingPanel.LineSpacingData, range: NSRange?) {
         guard let textStorage = textDocument?.textStorage, textStorage.length > 0 else { return }

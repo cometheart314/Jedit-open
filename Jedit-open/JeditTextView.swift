@@ -245,6 +245,8 @@ class JeditTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
         if result {
+            // サイドバー等にフォーカスが移った後もカーソルのあったペインを辿れるよう記録する
+            (window?.windowController as? EditorWindowController)?.lastFocusedTextView = self
             invalidateLineCursorAcrossWindow()
         }
         return result
