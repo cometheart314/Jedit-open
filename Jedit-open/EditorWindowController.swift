@@ -116,6 +116,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     var splitMode: SplitMode = .none
     var isSettingUpSplit: Bool = false  // setSplitMode リエントランシー防止
+    // 直前の分割比率（第1ペインの割合）。解除→再分割で復元する。未分割なら nil
+    var lastVerticalSplitRatio: CGFloat?    // 左右分割
+    var lastHorizontalSplitRatio: CGFloat?  // 上下分割
 
     // 表示モード
     var displayMode: DisplayMode = .continuous

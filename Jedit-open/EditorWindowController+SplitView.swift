@@ -70,6 +70,17 @@ extension EditorWindowController {
         isSettingUpSplit = true
         defer { isSettingUpSplit = false }
 
+        // 折りたたみ状態から分割する場合、および分割方向を変える場合は
+        // 分割線を置き直す（非表示ペインは XIB 由来のフレームを保持しており、
+        // adjustSubviews() だけでは意図した位置にならないため）
+        let wasCollapsed = (splitMode == .none)
+        let wasVertical = splitView.isVertical
+
+        // 現在の分割比率を記憶しておき、再分割時に復元する
+        if !wasCollapsed {
+            captureSplitRatio()
+        }
+
         splitMode = mode
 
         switch mode {
@@ -94,6 +105,12 @@ extension EditorWindowController {
 
         splitView.adjustSubviews()
 
+        let needsRepositioning = (mode != .none)
+            && (wasCollapsed || splitView.isVertical != wasVertical)
+        if needsRepositioning {
+            applyInitialSplitPosition()
+        }
+
         // splitViewの状態に合わせてtextViewsを再設定
         if let textDocument = self.textDocument {
             setupTextViews(with: textDocument.textStorage)
@@ -112,8 +129,52 @@ extension EditorWindowController {
         // スプリット直後はcontentViewのフレームがまだ更新されていない場合があるため、
         // 次のランループでもう一度ルーラーとテキストビューサイズを更新
         DispatchQueue.main.async { [weak self] in
-            self?.updateRulerVisibility()
+            guard let self = self else { return }
+            if needsRepositioning {
+                self.applyInitialSplitPosition()
+            }
+            self.updateRulerVisibility()
         }
+    }
+
+    /// 分割直後の分割線位置を決める。
+    /// 前回の分割比率があればそれを、なければ中央（1/2）を使う。
+    private func applyInitialSplitPosition() {
+        guard let splitView = splitView,
+              splitView.subviews.count > 1,
+              !splitView.subviews[1].isHidden else { return }
+
+        let available = splitContentLength(of: splitView)
+        guard available > 0 else { return }
+
+        let ratio = (splitView.isVertical ? lastVerticalSplitRatio : lastHorizontalSplitRatio) ?? 0.5
+        splitView.setPosition((available * ratio).rounded(), ofDividerAt: 0)
+    }
+
+    /// 現在の分割比率（第1ペインの割合）を記憶する
+    private func captureSplitRatio() {
+        guard let splitView = splitView,
+              splitView.subviews.count > 1,
+              !splitView.subviews[1].isHidden else { return }
+
+        let available = splitContentLength(of: splitView)
+        guard available > 0 else { return }
+
+        let firstFrame = splitView.subviews[0].frame
+        let firstLength = splitView.isVertical ? firstFrame.width : firstFrame.height
+        let ratio = min(max(firstLength / available, 0.05), 0.95)
+
+        if splitView.isVertical {
+            lastVerticalSplitRatio = ratio
+        } else {
+            lastHorizontalSplitRatio = ratio
+        }
+    }
+
+    /// 分割線の厚みを除いた、ペインに割り当て可能な長さ
+    private func splitContentLength(of splitView: NSSplitView) -> CGFloat {
+        let total = splitView.isVertical ? splitView.bounds.width : splitView.bounds.height
+        return total - splitView.dividerThickness
     }
 
     // MARK: - NSSplitViewDelegate
