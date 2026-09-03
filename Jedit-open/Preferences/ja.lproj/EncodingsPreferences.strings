@@ -40,6 +40,9 @@
 /* Class = "NSMenuItem"; title = "Windows (CR+LF)"; ObjectID = "otj-MO-woY"; */
 "otj-MO-woY.title" = "Windows (CR+LF)";
 
+/* Class = "NSButtonCell"; title = "Customize Encoding List..."; ObjectID = "customizeBtnCell"; */
+"customizeBtnCell.title" = "エンコーディングリストをカスタマイズ...";
+
 /* Class = "NSButtonCell"; title = "Revert to Defaults"; ObjectID = "revertBtnCell"; */
 "revertBtnCell.title" = "デフォルトに戻す";
 

@@ -159,8 +159,19 @@
                         <color key="backgroundColor" white="1" alpha="1" colorSpace="calibratedWhite"/>
                     </textFieldCell>
                 </textField>
+                <button verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="customizeBtn">
+                    <rect key="frame" x="27" y="228" width="260" height="24"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="Customize Encoding List..." bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="customizeBtnCell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="system"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="customizeEncodingList:" target="-2" id="customize-action"/>
+                    </connections>
+                </button>
                 <button imageHugsTitle="YES" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="iyM-JE-yls">
-                    <rect key="frame" x="30" y="200" width="423" height="18"/>
+                    <rect key="frame" x="30" y="160" width="423" height="18"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
                     <buttonCell key="cell" type="check" title="Convert  '¯' (0x7e) to Tilde '~' (U+007E) when Shift_JIS encoding group." bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="tti-iL-xXo">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
@@ -171,7 +182,7 @@
                     </connections>
                 </button>
                 <button imageHugsTitle="YES" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="ce2-sV-7zo">
-                    <rect key="frame" x="29" y="176" width="452" height="18"/>
+                    <rect key="frame" x="29" y="136" width="452" height="18"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
                     <buttonCell key="cell" type="check" title="Convert  FULLWIDTH TILDE  '〜' (U+FF5E) to WAVE DASH '〜' (U+301C)." bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="tjE-uI-ywr">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
@@ -182,7 +193,7 @@
                     </connections>
                 </button>
                 <button imageHugsTitle="YES" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="eXr-d2-igI">
-                    <rect key="frame" x="29" y="224" width="505" height="23"/>
+                    <rect key="frame" x="29" y="184" width="505" height="23"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
                     <buttonCell key="cell" type="check" title="Convert  '¥' (0x5c) to Back Slash '\' (U+005C) when Shift_JIS encoding group." bezelStyle="regularSquare" imagePosition="left" alignment="left" inset="2" id="bGf-gt-pgB">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>

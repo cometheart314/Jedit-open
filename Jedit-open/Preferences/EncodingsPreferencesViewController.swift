@@ -87,7 +87,10 @@ class EncodingsPreferencesViewController: NSViewController {
     }
 
     /// カスタマイズパネルを表示
-    @objc private func customizeEncodingList(_ sender: Any) {
+    ///
+    /// エンコーディングポップアップ末尾の「カスタマイズ...」項目と、
+    /// チェックボックス列の上にあるボタン (XIB の customizeBtn) の共通の受け口。
+    @IBAction private func customizeEncodingList(_ sender: Any) {
         // カスタマイズパネルを表示
         EncodingCustomizeWindowController.showPanel()
 
