@@ -47,6 +47,17 @@ enum MarkdownParser {
     /// 画像の元ソース（逆変換用：<img>タグ全体 または ![alt](url) 形式の文字列）
     static let imageSourceKey = NSAttributedString.Key("jp.co.artman21.Jedit.imageSource")
 
+    /// フェンス付きコードブロックの開始フェンス行（逆変換用："```bash" 等）
+    /// 言語指定とフェンスの種類・長さを保存時に復元するために使う
+    static let codeFenceKey = NSAttributedString.Key("jp.co.artman21.Jedit.markdownCodeFence")
+
+    /// 引用のネストレベル（引用の中のブロックに付与。逆変換で "> " を復元する）
+    static let quoteLevelKey = NSAttributedString.Key("jp.co.artman21.Jedit.markdownQuoteLevel")
+
+    /// ブロック間の空行の記録。表示上は空行を詰めるが、保存時に元の空行を復元するため
+    /// ブロックを連結する改行にこの属性を付ける
+    static let blankLineKey = NSAttributedString.Key("jp.co.artman21.Jedit.markdownBlankLine")
+
     /// リモート画像キャッシュ
     private static let imageCache = NSCache<NSURL, NSImage>()
 
@@ -91,8 +102,19 @@ enum MarkdownParser {
         NSFont.monospacedSystemFont(ofSize: codeFontSize, weight: .regular)
     }
 
+    /// ライト／ダーク両アピアランスに追従するグレーを作る。
+    /// 固定色のままだとダークモードで背景だけ明るく残り、白い本文が読めなくなる。
+    /// 動的カラーは描画時に NSAppearance.current で解決されるため、
+    /// レンダリング済みの属性文字列を作り直さなくてもモード切り替えに追従する。
+    private static func adaptiveGray(light: CGFloat, dark: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return NSColor(calibratedWhite: isDark ? dark : light, alpha: 1.0)
+        }
+    }
+
     private static var codeBackgroundColor: NSColor {
-        NSColor(calibratedWhite: 0.93, alpha: 1.0)
+        adaptiveGray(light: 0.93, dark: 0.22)
     }
 
     private static var blockquoteColor: NSColor {
@@ -100,12 +122,12 @@ enum MarkdownParser {
     }
 
     private static var horizontalRuleColor: NSColor {
-        NSColor(calibratedWhite: 0.7, alpha: 1.0)
+        adaptiveGray(light: 0.7, dark: 0.45)
     }
 
     /// テーブルの縞模様（偶数行）の背景色
     private static var tableStripeColor: NSColor {
-        NSColor(calibratedWhite: 0.93, alpha: 1.0)
+        adaptiveGray(light: 0.93, dark: 0.22)
     }
 
     // MARK: - Escape Sequence Placeholders
@@ -140,13 +162,54 @@ enum MarkdownParser {
         let title: String?
     }
 
+    // MARK: - Code Fence
+
+    /// フェンス付きコードブロックの開始フェンス（``` / ~~~、3 文字以上）
+    private struct CodeFence {
+        let marker: Character   // "`" または "~"
+        let length: Int         // フェンス文字の個数（3 以上）
+        let language: String?   // 情報文字列（言語名）
+
+        var openingLine: String {
+            String(repeating: marker, count: length) + (language ?? "")
+        }
+
+        var closingLine: String {
+            String(repeating: marker, count: length)
+        }
+    }
+
+    /// 開始フェンスとして解釈できるならフェンス情報を返す
+    private static func parseFenceOpening(_ trimmed: String) -> CodeFence? {
+        guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
+        let length = trimmed.prefix(while: { $0 == marker }).count
+        guard length >= 3 else { return nil }
+        let info = String(trimmed.dropFirst(length)).trimmingCharacters(in: .whitespaces)
+        // ``` の情報文字列にバッククォートは含められない（CommonMark）
+        if marker == "`" && info.contains("`") { return nil }
+        return CodeFence(marker: marker, length: length, language: info.isEmpty ? nil : info)
+    }
+
+    /// 終了フェンスかどうか。フェンス文字のみ、かつ開始フェンス以上の長さが必要
+    private static func isFenceClosing(_ trimmed: String, fence: CodeFence) -> Bool {
+        guard trimmed.count >= fence.length else { return false }
+        return trimmed.allSatisfy { $0 == fence.marker }
+    }
+
+    /// 開始フェンス行から終了フェンス行を求める（逆変換用）
+    private static func closingFence(forOpening opening: String) -> String {
+        guard let marker = opening.first, marker == "`" || marker == "~" else { return "```" }
+        let length = opening.prefix(while: { $0 == marker }).count
+        return String(repeating: marker, count: max(length, 3))
+    }
+
     // MARK: - Block Types
 
     private enum BlockType {
         case heading(level: Int, text: String)
         case paragraph(lines: [String])
         case frontmatter(lines: [String])
-        case codeBlock(language: String?, lines: [String])
+        case codeBlock(fence: CodeFence?, lines: [String])
         case blockquote(level: Int, lines: [String])
         case unorderedList(items: [ListItem])
         case orderedList(items: [ListItem])
@@ -178,16 +241,25 @@ enum MarkdownParser {
         let blocks = parseBlocks(from: cleanedText)
         let result = NSMutableAttributedString()
 
-        for (index, block) in blocks.enumerated() {
-            if index > 0, case .emptyLine = block {
-                // empty line は段落間スペースとして扱う
+        // 空行は表示では詰める（段落間スペースで表現する）が、保存時に復元できるよう
+        // 直後のブロックを連結する改行に blankLineKey を残す
+        var pendingBlankLine = false
+        for block in blocks {
+            if case .emptyLine = block {
+                if result.length > 0 { pendingBlankLine = true }
                 continue
             }
 
             let blockString = renderBlock(block, baseURL: baseURL, referenceLinks: referenceLinks)
-            if result.length > 0, case .emptyLine = block {} else if result.length > 0 {
-                result.append(NSAttributedString(string: "\n"))
+            guard blockString.length > 0 else { continue }
+            if result.length > 0 {
+                let separator = NSMutableAttributedString(string: "\n")
+                if pendingBlankLine {
+                    separator.addAttribute(blankLineKey, value: true, range: NSRange(location: 0, length: 1))
+                }
+                result.append(separator)
             }
+            pendingBlankLine = false
             result.append(blockString)
         }
 
@@ -277,20 +349,19 @@ enum MarkdownParser {
                 continue
             }
 
-            // コードブロック（フェンス```）
-            if trimmed.hasPrefix("```") {
-                let language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            // コードブロック（フェンス ``` / ~~~）
+            if let fence = parseFenceOpening(trimmed) {
                 var codeLines: [String] = []
                 i += 1
                 while i < lines.count {
-                    if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    if isFenceClosing(lines[i].trimmingCharacters(in: .whitespaces), fence: fence) {
                         i += 1
                         break
                     }
                     codeLines.append(lines[i])
                     i += 1
                 }
-                blocks.append(.codeBlock(language: language.isEmpty ? nil : language, lines: codeLines))
+                blocks.append(.codeBlock(fence: fence, lines: codeLines))
                 continue
             }
 
@@ -352,7 +423,7 @@ enum MarkdownParser {
                         break
                     } else if isHorizontalRule(qLine)
                                 || parseHeading(qLine) != nil
-                                || qLine.hasPrefix("```")
+                                || parseFenceOpening(qLine) != nil
                                 || isUnorderedListItem(qLine)
                                 || isOrderedListItem(qLine)
                                 || isTableRow(qLine) {
@@ -451,7 +522,7 @@ enum MarkdownParser {
                 }
                 // 末尾の空行を除去
                 while codeLines.last?.isEmpty == true { codeLines.removeLast() }
-                blocks.append(.codeBlock(language: nil, lines: codeLines))
+                blocks.append(.codeBlock(fence: nil, lines: codeLines))
                 continue
             }
 
@@ -665,8 +736,8 @@ enum MarkdownParser {
             return renderHeading(level: level, text: text, baseURL: baseURL, referenceLinks: referenceLinks)
         case .paragraph(let lines):
             return renderParagraph(lines: lines, baseURL: baseURL, referenceLinks: referenceLinks)
-        case .codeBlock(_, let lines):
-            return renderCodeBlock(lines: lines)
+        case .codeBlock(let fence, let lines):
+            return renderCodeBlock(lines: lines, fence: fence)
         case .blockquote(let level, let lines):
             return renderBlockquote(level: level, lines: lines, baseURL: baseURL, referenceLinks: referenceLinks)
         case .unorderedList(let items):
@@ -750,24 +821,40 @@ enum MarkdownParser {
         return result
     }
 
-    private static func renderCodeBlock(lines: [String]) -> NSAttributedString {
+    /// - Parameters:
+    ///   - fence: 開始フェンス。保存時に言語指定とフェンスの種類を復元するために保持する
+    ///   - quoteLevel: 引用の中のコードブロックなら 1 以上。ボックスを引用ぶん内側に寄せる
+    private static func renderCodeBlock(lines: [String], fence: CodeFence? = nil, quoteLevel: Int = 0) -> NSAttributedString {
         let text = lines.joined(separator: "\n")
 
         let textBlock = NSTextBlock()
         textBlock.backgroundColor = codeBackgroundColor
-        textBlock.setContentWidth(100, type: .percentageValueType)
         textBlock.setWidth(12.0, type: .absoluteValueType, for: .padding)
+        if quoteLevel > 0 {
+            // 引用の中では左に寄せたぶんだけコンテンツ幅を狭める（合計 100% を保つ）
+            let marginPercent = min(3.0 * CGFloat(quoteLevel), 30.0)
+            textBlock.setContentWidth(100 - marginPercent, type: .percentageValueType)
+            textBlock.setWidth(marginPercent, type: .percentageValueType, for: .margin, edge: .minX)
+        } else {
+            textBlock.setContentWidth(100, type: .percentageValueType)
+        }
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.textBlocks = [textBlock]
         paragraphStyle.lineSpacing = lineSpacingAmount
 
-        let attributes: [NSAttributedString.Key: Any] = [
+        var attributes: [NSAttributedString.Key: Any] = [
             .font: codeFont,
             .foregroundColor: NSColor.textColor,
             .paragraphStyle: paragraphStyle,
             markdownBlockTypeKey: MarkdownBlockValue.codeBlock
         ]
+        if let fence {
+            attributes[codeFenceKey] = fence.openingLine
+        }
+        if quoteLevel > 0 {
+            attributes[quoteLevelKey] = quoteLevel
+        }
 
         return NSAttributedString(string: text, attributes: attributes)
     }
@@ -797,6 +884,68 @@ enum MarkdownParser {
     }
 
     private static func renderBlockquote(level: Int, lines: [String], baseURL: URL?, referenceLinks: [String: ReferenceLinkDefinition] = [:]) -> NSAttributedString {
+        // 引用の中のフェンス付きコードブロックを取り出す。
+        // 取り出さないと ``` が本文としてそのまま表示され、
+        // インラインコードの正規表現がフェンスをまたいで誤マッチする。
+        let segments = splitQuoteSegments(lines)
+        guard segments.contains(where: { $0.fence != nil }) else {
+            // コードブロックを含まない従来どおりの引用
+            return renderQuoteText(lines: lines, level: level, baseURL: baseURL, referenceLinks: referenceLinks)
+        }
+
+        let result = NSMutableAttributedString()
+        for segment in segments {
+            let rendered: NSAttributedString
+            if let fence = segment.fence {
+                rendered = renderCodeBlock(lines: segment.lines, fence: fence, quoteLevel: level)
+            } else {
+                // コードブロックに隣接する空行はボックス間の余白になるため落とす
+                var textLines = segment.lines
+                while textLines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { textLines.removeFirst() }
+                while textLines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { textLines.removeLast() }
+                guard !textLines.isEmpty else { continue }
+                rendered = renderQuoteText(lines: textLines, level: level, baseURL: baseURL, referenceLinks: referenceLinks)
+            }
+            guard rendered.length > 0 else { continue }
+            if result.length > 0 {
+                result.append(NSAttributedString(string: "\n"))
+            }
+            result.append(rendered)
+        }
+        return result
+    }
+
+    /// 引用の中身を、フェンス付きコードブロックとそれ以外に切り分ける
+    private static func splitQuoteSegments(_ lines: [String]) -> [(fence: CodeFence?, lines: [String])] {
+        var segments: [(fence: CodeFence?, lines: [String])] = []
+        var i = 0
+        while i < lines.count {
+            if let fence = parseFenceOpening(lines[i].trimmingCharacters(in: .whitespaces)) {
+                var codeLines: [String] = []
+                i += 1
+                while i < lines.count {
+                    if isFenceClosing(lines[i].trimmingCharacters(in: .whitespaces), fence: fence) {
+                        i += 1
+                        break
+                    }
+                    codeLines.append(lines[i])
+                    i += 1
+                }
+                segments.append((fence, codeLines))
+            } else {
+                var textLines: [String] = []
+                while i < lines.count, parseFenceOpening(lines[i].trimmingCharacters(in: .whitespaces)) == nil {
+                    textLines.append(lines[i])
+                    i += 1
+                }
+                segments.append((nil, textLines))
+            }
+        }
+        return segments
+    }
+
+    /// 引用の本文部分（コードブロック以外）をレンダリングする
+    private static func renderQuoteText(lines: [String], level: Int, baseURL: URL?, referenceLinks: [String: ReferenceLinkDefinition]) -> NSAttributedString {
         let text = lines.joined(separator: "\n")
         let indent = blockquoteIndent * CGFloat(level)
 
@@ -810,7 +959,8 @@ enum MarkdownParser {
             .font: baseFont,
             .foregroundColor: blockquoteColor,
             .paragraphStyle: paragraphStyle,
-            markdownBlockTypeKey: MarkdownBlockValue.blockquote
+            markdownBlockTypeKey: MarkdownBlockValue.blockquote,
+            quoteLevelKey: level
         ]
 
         let result = NSMutableAttributedString(string: text, attributes: attributes)
@@ -1880,11 +2030,24 @@ enum MarkdownParser {
         var paragraphs: [String] = []
         var currentIndex = 0
         var inCodeBlock = false
+        // 開いているコードブロックの終了フェンスと引用プレフィックス（開始時に確定）
+        var openCodeFenceClosing = "```"
+        var openCodeQuotePrefix = ""
+        // 連続するコードブロックの境界検出用（レンダリング時にブロックごとに生成される）
+        var openCodeTextBlock: NSTextBlock?
         var inFrontmatter = false
         var inTable = false
         var pendingTableCells: [NSAttributedString] = []
         var pendingTableIsHeader = false
         var currentTable: NSTextTable?  // テーブル境界の検出用
+        // ブロック間にあった空行（blankLineKey）を、行の書き出し直前に復元する
+        var pendingBlankLine = false
+        func flushPendingBlankLine() {
+            if pendingBlankLine {
+                paragraphs.append("")
+                pendingBlankLine = false
+            }
+        }
 
         while currentIndex < nsText.length {
             // 次の改行を探す
@@ -1899,10 +2062,27 @@ enum MarkdownParser {
 
             let lineRange = NSRange(location: currentIndex, length: lineEnd - currentIndex)
 
+            // この行を区切る改行に空行マークが付いていたら、次の行の前に空行を書き出す
+            let blankLineFollows = lineEnd < nsText.length
+                && (attributedString.attribute(blankLineKey, at: lineEnd, effectiveRange: nil) as? Bool) == true
+            // 空行そのものは下でそのまま書き出すため、二重に空行を入れない
+            defer { pendingBlankLine = blankLineFollows && lineRange.length > 0 }
+
             if lineRange.length == 0 {
-                // 空行
+                // 空行。コードブロックの内側なら閉じずに空行のまま出力する
+                // （閉じるとひとつのコードブロックが空行のたびに分割されてしまう）
                 if inCodeBlock {
-                    paragraphs.append("```")
+                    let newlineAttrs = attributedString.attributes(at: currentIndex, effectiveRange: nil)
+                    let newlineTextBlock = (newlineAttrs[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.first
+                    if newlineAttrs[markdownBlockTypeKey] as? String == MarkdownBlockValue.codeBlock,
+                       newlineTextBlock === openCodeTextBlock {
+                        paragraphs.append(openCodeQuotePrefix.trimmingCharacters(in: .whitespaces))
+                        currentIndex = lineEnd + 1
+                        continue
+                    }
+                }
+                if inCodeBlock {
+                    paragraphs.append(openCodeQuotePrefix + openCodeFenceClosing)
                     inCodeBlock = false
                 }
                 if inFrontmatter {
@@ -1923,6 +2103,7 @@ enum MarkdownParser {
 
             // フロントマター: 行内容をそのまま出力し、--- で囲んで復元する
             if blockType == MarkdownBlockValue.frontmatter {
+                flushPendingBlankLine()
                 if !inFrontmatter {
                     paragraphs.append("---")
                     inFrontmatter = true
@@ -1940,16 +2121,28 @@ enum MarkdownParser {
 
             if isCode {
                 if inTable { inTable = false }
-                if !inCodeBlock {
-                    paragraphs.append("```")
-                    inCodeBlock = true
-                }
-                paragraphs.append(lineAttr.string)
-            } else {
-                if inCodeBlock {
-                    paragraphs.append("```")
+                let opening = firstAttrs[codeFenceKey] as? String ?? "```"
+                let textBlock = (firstAttrs[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.first
+                // 空行を挟まず別のコードブロックが続く場合は、いったん閉じて開き直す
+                if inCodeBlock, textBlock !== openCodeTextBlock || openCodeQuotePrefix != quotePrefix(for: firstAttrs) {
+                    paragraphs.append(openCodeQuotePrefix + openCodeFenceClosing)
                     inCodeBlock = false
                 }
+                flushPendingBlankLine()
+                if !inCodeBlock {
+                    openCodeFenceClosing = closingFence(forOpening: opening)
+                    openCodeQuotePrefix = quotePrefix(for: firstAttrs)
+                    openCodeTextBlock = textBlock
+                    paragraphs.append(openCodeQuotePrefix + opening)
+                    inCodeBlock = true
+                }
+                paragraphs.append(openCodeQuotePrefix + lineAttr.string)
+            } else {
+                if inCodeBlock {
+                    paragraphs.append(openCodeQuotePrefix + openCodeFenceClosing)
+                    inCodeBlock = false
+                }
+                flushPendingBlankLine()
 
                 // テーブルセパレーター行はスキップ（旧形式の互換性）
                 if blockType == MarkdownBlockValue.tableSeparator {
@@ -2018,7 +2211,7 @@ enum MarkdownParser {
 
         // 末尾でコードブロックが開いたままなら閉じる
         if inCodeBlock {
-            paragraphs.append("```")
+            paragraphs.append(openCodeQuotePrefix + openCodeFenceClosing)
         }
         // 末尾でフロントマターが開いたままなら閉じる
         if inFrontmatter {
@@ -2026,6 +2219,20 @@ enum MarkdownParser {
         }
 
         return paragraphs.joined(separator: "\n")
+    }
+
+    /// 行の属性から引用プレフィックス（"> " のネストぶん）を求める
+    private static func quotePrefix(for attrs: [NSAttributedString.Key: Any]) -> String {
+        let level: Int
+        if let quoteLevel = attrs[quoteLevelKey] as? Int {
+            level = quoteLevel
+        } else if attrs[markdownBlockTypeKey] as? String == MarkdownBlockValue.blockquote {
+            level = 1
+        } else {
+            level = 0
+        }
+        guard level > 0 else { return "" }
+        return String(repeating: "> ", count: level)
     }
 
     /// 1行分の NSAttributedString を Markdown 行に変換
@@ -2053,7 +2260,7 @@ enum MarkdownParser {
                 return prefix + inlineMarkdown
             case MarkdownBlockValue.blockquote:
                 let inlineMarkdown = convertInlineToMarkdown(lineAttr)
-                return "> " + inlineMarkdown
+                return quotePrefix(for: firstAttrs) + inlineMarkdown
             case MarkdownBlockValue.unorderedList, MarkdownBlockValue.orderedList:
                 return convertListLineToMarkdown(lineAttr, text: text, nsText: nsText, attrs: firstAttrs, listInfo: listInfo)
             case MarkdownBlockValue.tableHeader, MarkdownBlockValue.tableRow:
