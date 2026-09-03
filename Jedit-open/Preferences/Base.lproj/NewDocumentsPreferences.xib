@@ -570,7 +570,7 @@
                                                 <button fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="DtL-IH-JDO">
                                                     <rect key="frame" x="111" y="20" width="110" height="18"/>
                                                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                                                    <buttonCell key="cell" type="check" title="Paragraph Break" bezelStyle="regularSquare" imagePosition="left" alignment="left" controlSize="small" state="on" inset="2" id="lRH-ce-wbx">
+                                                    <buttonCell key="cell" type="check" title="Return" bezelStyle="regularSquare" imagePosition="left" alignment="left" controlSize="small" state="on" inset="2" id="lRH-ce-wbx">
                                                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                                                         <font key="font" metaFont="smallSystem"/>
                                                     </buttonCell>

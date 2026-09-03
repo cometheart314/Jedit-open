@@ -331,8 +331,8 @@
 /* Class = "NSMenuItem"; title = "Insert Variables"; ObjectID = "lHE-Pn-G3Y"; */
 "lHE-Pn-G3Y.title" = "変数を挿入";
 
-/* Class = "NSButtonCell"; title = "Paragraph Break"; ObjectID = "lRH-ce-wbx"; */
-"lRH-ce-wbx.title" = "段落区切り";
+/* Class = "NSButtonCell"; title = "Return"; ObjectID = "lRH-ce-wbx"; */
+"lRH-ce-wbx.title" = "改行";
 
 /* Class = "NSTabViewItem"; label = "Header/Footer"; ObjectID = "lUy-Ej-XxM"; */
 "lUy-Ej-XxM.label" = "ヘッダ／フッタ";
