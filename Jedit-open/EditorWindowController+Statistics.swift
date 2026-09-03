@@ -62,21 +62,58 @@ extension EditorWindowController {
             selectedRange = NSRange(location: 0, length: 0)
         }
 
-        let showRows = (lineNumberMode != .none)
+        // 表示行数はレイアウトを確定させないと数えられない重い計算なので、
+        // 行番号（= 表示行）を出しているときだけ計算する。
+        // パラグラフ番号モードでは行溝にパラグラフ番号が出ており、表示行数は
+        // 意味を持たないため「–」にする。
+        let showRows = (lineNumberMode == .row)
         let showPages = (displayMode == .page)
 
         // Rows 計算（メインスレッドで — layoutManager 依存）
+        //
+        // 以前は「全体の行数」と「選択範囲の行数」で行フラグメントを 2 周しており、
+        // しかも後者が withoutAdditionalLayout: false だった。そのため大きな書類を
+        // 全選択すると、行ごとにレイアウトが強制され
+        //   レイアウトの穴埋め → NSTextView のリサイズ → updateRuler
+        //   → AppKit が選択範囲全域のフォントを走査 (CTFontGetGlyphsForCharacters)
+        // が繰り返されて O(n^2) になり、9 万字の書類で 15 秒ビーチボールが出ていた。
+        //
+        // 重かったのはレイアウトそのものではなく、穴埋めのたびに挟まるルーラー更新。
+        // そこで (1) ルーラー更新を止めたうえで (2) レイアウトを 1 回で確定させ、
+        // (3) あとは 1 周の読み取りだけで全体・カーソル位置・選択範囲を同時に数える。
         var totalRows = 0
         var locationRows = 0
         var selectionRows = 0
         if showRows, let layoutManager = textView.layoutManager {
-            // 全体の表示行数 + 選択開始位置の行番号
+            JeditTextView.isRulerUpdateSuppressed = true
+            defer {
+                JeditTextView.isRulerUpdateSuppressed = false
+                // 抑止中に frame が変わっている可能性があるので、最後に 1 回だけ更新する
+                (textView as? JeditTextView)?.updateRuler()
+            }
+
+            // ページモードはページ追加が非同期に走り、レイアウトを強制すると
+            // layoutManager に属さないコンテナを掴む恐れがあるので確定させない。
+            // （ページは追加時にレイアウトされるため、読み取りだけで足りる）
+            if displayMode != .page, textLength > 0 {
+                layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: textLength))
+            }
+
             var lineCount = 0
             var index = 0
             let numberOfGlyphs = layoutManager.numberOfGlyphs
             let selGlyphStart = (selectedRange.location < textLength)
                 ? layoutManager.glyphIndexForCharacter(at: selectedRange.location)
                 : numberOfGlyphs
+            let selEnd = min(selectedRange.location + selectedRange.length, textLength)
+            let selGlyphEnd: Int
+            if selectedRange.length > 0 {
+                selGlyphEnd = (selEnd < textLength)
+                    ? layoutManager.glyphIndexForCharacter(at: selEnd)
+                    : numberOfGlyphs
+            } else {
+                selGlyphEnd = selGlyphStart
+            }
             var locationRowFound = false
 
             while index < numberOfGlyphs {
@@ -90,6 +127,16 @@ extension EditorWindowController {
                     locationRowFound = true
                 }
 
+                // 選択範囲にかかる行を、同じ 1 周のなかで数える
+                if selGlyphEnd > selGlyphStart,
+                   NSMaxRange(lineRange) > selGlyphStart,
+                   lineRange.location < selGlyphEnd {
+                    selectionRows += 1
+                }
+
+                // レイアウト未完了の領域では空の range が返る。そのまま進めると
+                // index が動かず無限ループになるので、そこで打ち切る。
+                guard lineRange.length > 0 else { break }
                 index = NSMaxRange(lineRange)
             }
             if !locationRowFound {
@@ -103,23 +150,6 @@ extension EditorWindowController {
                 }
             }
             totalRows = max(lineCount, 1)
-
-            // 選択範囲の行数
-            if selectedRange.length > 0 {
-                let selEnd = min(selectedRange.location + selectedRange.length, textLength)
-                let selGlyphEnd = (selEnd < textLength)
-                    ? layoutManager.glyphIndexForCharacter(at: selEnd)
-                    : numberOfGlyphs
-                var selLineCount = 0
-                var gi = selGlyphStart
-                while gi < selGlyphEnd {
-                    var lineRange = NSRange()
-                    layoutManager.lineFragmentRect(forGlyphAt: gi, effectiveRange: &lineRange, withoutAdditionalLayout: false)
-                    selLineCount += 1
-                    gi = NSMaxRange(lineRange)
-                }
-                selectionRows = selLineCount
-            }
         }
 
         // Pages 計算（メインスレッドで）

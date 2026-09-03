@@ -50,6 +50,16 @@ class JeditTextView: NSTextView {
     /// updateRuler()の再入防止フラグ
     private var isUpdatingRuler: Bool = false
 
+    /// レイアウトの確定だけを目的とする処理の間、ルーラー更新を止めるためのフラグ。
+    ///
+    /// AppKit はレイアウトの穴を埋めるたびに NSTextView をリサイズし、そのたびに
+    /// updateRuler → updateInspectorBar が走る。updateInspectorBar は選択範囲全域の
+    /// 属性を走査してフォントを引き当てるため、全選択した大きな書類では
+    /// 「行数 × 全文走査」で O(n^2) になる（9 万字の書類の Cmd+A で 15 秒のビーチボール）。
+    /// 統計計算のようにレイアウト結果を読むだけの処理は、この間ルーラーを更新する
+    /// 必要がないので、まとめて止めて最後に 1 回だけ更新する。
+    static var isRulerUpdateSuppressed: Bool = false
+
     /// 直前に描画したラインカーソル矩形 (再描画時の dirty rect 計算に使う)。
     /// JeditTextView+LineCursor.swift から参照する。
     var lineCursorLastDrawnRect: NSRect?
@@ -1192,6 +1202,16 @@ class JeditTextView: NSTextView {
               textStorage.length > 0 else {
             return
         }
+
+        // レイアウト確定中は更新しない（呼び出し側が終了後に 1 回だけ更新する）
+        guard !JeditTextView.isRulerUpdateSuppressed else { return }
+
+        // ルーラーもインスペクタバーも出ていないときは更新する対象がない。
+        // super.updateRuler() は内部で updateInspectorBar を呼び、選択範囲全域の
+        // 属性を走査してフォントを引き当てる。全選択した大きな書類では、この 1 回が
+        // 数十 ms 単位になり、レイアウト中に何度も呼ばれると致命的に効いてくる。
+        guard isRulerVisible || usesInspectorBar else { return }
+
         super.updateRuler()
 
         // プレーンテキストの場合はルーラーのアクセサリビューを非表示にする
