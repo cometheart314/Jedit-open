@@ -102,6 +102,8 @@ class ScalingScrollView: NSScrollView {
         super.awakeFromNib()
         // 書類ウィンドウのスクロールバーは常に表示する（自動非表示しない）。
         autohidesScrollers = false
+        applyLegacyScrollerStyle()
+        observePreferredScrollerStyleChange()
         setupMagnification()
         setupFrameObserver()
         setupSplitButtons()
@@ -116,13 +118,52 @@ class ScalingScrollView: NSScrollView {
     ///
     /// システム設定 > 外観 > 「スクロールバーの表示」が「内容のスクロール時のみ」/
     /// 「マウスまたはトラックパッドに基づいて自動的に」でも、書類ウィンドウでは常に
-    /// スクロールバーを出したい。NSScrollView は環境設定の変更やマウス着脱時に
-    /// scrollerStyle を overlay に上書きしてくる
-    /// (NSPreferredScrollerStyleDidChangeNotification) ため、setter に値を持たせる
-    /// のではなく getter を .legacy 固定にして恒久化する。
-    override var scrollerStyle: NSScroller.Style {
-        get { .legacy }
-        set { /* 常に legacy。システムによる overlay への切り替えは無視する */ }
+    /// スクロールバーとつまみを出したい。
+    ///
+    /// 以前は scrollerStyle の getter を .legacy 固定にし、setter を空にしていたが、
+    /// これはつまみが描かれないバグになっていた。スクロールバーの実体である NSScroller
+    /// は自分自身の scrollerStyle を持っており、AppKit はそれを
+    /// -[NSScrollView setScrollerStyle:] 経由でスクローラーへ伝播させる。setter を
+    /// 潰すとこの伝播経路ごと塞いでしまうため、システム既定が overlay の Mac では
+    ///   - NSScrollView のレイアウトは legacy（溝の場所は確保される）
+    ///   - NSScroller 本体は overlay のまま（静止時はつまみを描かない）
+    /// という食い違いが起き、「スクロールバーの中につまみがない。ウィンドウを
+    /// リサイズすると現れる」状態になっていた (2 名のユーザーから報告)。
+    ///
+    /// そこで setter は塞がず、実際に .legacy を書き込んでスクローラーまで届かせる。
+    /// AppKit は環境設定の変更やマウス着脱でシステム既定に戻すので、
+    /// preferredScrollerStyleDidChangeNotification で再適用する。
+    private func applyLegacyScrollerStyle() {
+        if scrollerStyle != .legacy {
+            scrollerStyle = .legacy
+        }
+        // scrollerStyle の伝播はスクローラー生成前だと届かないので、個体にも明示する
+        verticalScroller?.scrollerStyle = .legacy
+        horizontalScroller?.scrollerStyle = .legacy
+    }
+
+    private func observePreferredScrollerStyleChange() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePreferredScrollerStyleDidChange(_:)),
+            name: NSScroller.preferredScrollerStyleDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handlePreferredScrollerStyleDidChange(_ notification: Notification) {
+        // AppKit がシステム既定を反映し終えたあとに上書きしたいので次のパスに回す
+        DispatchQueue.main.async { [weak self] in
+            self?.applyLegacyScrollerStyle()
+        }
+    }
+
+    /// ウィンドウに載った時点ではスクローラーが生成済みなので、そこでも念のため適用する
+    /// (hasVerticalScroller などを awakeFromNib より後に設定する経路があるため)。
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        applyLegacyScrollerStyle()
     }
 
     deinit {

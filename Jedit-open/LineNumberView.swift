@@ -314,6 +314,17 @@ class LineNumberView: NSView {
                 object: textStorage
             )
         }
+        // スクロールバーのスタイル変更 (システム設定 > 外観 > スクロールバーの表示、
+        // またはマウスの着脱) はウィンドウ全体の再レイアウトを伴う。そのさなかに
+        // draw が走ると textView.visibleRect が一時的に空になり、行番号が描かれない
+        // まま画面に残る。この後スクロールするまで再描画のきっかけがないため、
+        // ここで明示的に促す。
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePreferredScrollerStyleDidChange(_:)),
+            name: NSScroller.preferredScrollerStyleDidChangeNotification,
+            object: nil
+        )
 
         // 初期サイズを計算＋パラグラフキャッシュを構築
         DispatchQueue.main.async { [weak self] in
@@ -347,6 +358,19 @@ class LineNumberView: NSView {
     /// ClipView の bounds 変更 (スクロール) 通知の handler
     @objc private func handleClipViewBoundsDidChange(_ notification: Notification) {
         needsDisplay = true
+    }
+
+    /// スクロールバーのスタイル変更 (NSScroller.preferredScrollerStyleDidChange) の handler
+    /// 再レイアウトが落ち着いてから描き直す。
+    @objc private func handlePreferredScrollerStyleDidChange(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.needsDisplay = true
+        }
+        // スクロールバーの付け外しで contentView の寸法が変わり、可視範囲が確定するのが
+        // 遅れることがあるため、少し置いてもう一度描き直す（縦書き時と同じ手当て）。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.needsDisplay = true
+        }
     }
 
     /// テキスト変更 (NSText.didChangeNotification) の handler
