@@ -35,7 +35,14 @@
 
   <section>
     <h2>ネットワーク通信</h2>
-    <p>Jedit は開発者のサーバーに接続しません。起動を記録したり、利用状況の統計を送信したりすることは一切ありません。ネットワークを使用するのは、Markdown 書類に外部 URL の画像が含まれている場合に、その画像を表示するために取得するときだけです。</p>
+    <p>Jedit は起動時に、開発者が公開しているお知らせファイル（GitHub Pages 上の静的ファイル）を読み込みます。この通信において：</p>
+    <ul>
+      <li>行うのはファイルを読み取るだけの標準的な HTTP リクエストで、アプリから送信する情報はありません</li>
+      <li>ドキュメントの内容やユーザーの個人情報は送信されません</li>
+      <li>起動回数やユーザー数を数える仕組みはなく、開発者がアクセス記録を収集・利用することはありません</li>
+      <li>お知らせを読んだかどうかの記録は、お使いの Mac の中だけに保存されます</li>
+    </ul>
+    <p>このほか、Markdown 書類に外部 URL の画像が含まれている場合に、その画像を表示するために取得します。</p>
   </section>
 
   <section>
@@ -53,7 +60,7 @@
     <p>プライバシーに関するご質問は、アートマン21 ユーザーサポート係（<a href="mailto:support@artman21.co.jp">support@artman21.co.jp</a>）までお願いします。</p>
   </section>
 
-  <p style="margin-top: 48px; font-size: 13px; color: #888;">最終更新日: 2026年8月20日</p>
+  <p style="margin-top: 48px; font-size: 13px; color: #888;">最終更新日: 2026年9月4日</p>
 </main>
 <footer>
   <p>&copy; 2026 Satoshi Matsumoto. All rights reserved.</p>

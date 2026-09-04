@@ -1,0 +1,92 @@
+{
+  "_readme": {
+    "これは何": "アプリ内メッセージ (お知らせ) の記入見本。アプリはこのファイルを読まない。実際に配信するのは同じフォルダの messages.json。",
+    "配信元": "https://cometheart314.github.io/Jedit-open/messages.json (Jedit と Jedit Pro が共通で読む)",
+    "手順": [
+      "1. この見本を参考に docs/messages.json の messages 配列へ項目を足す",
+      "2. python3 -m json.tool docs/messages.json で JSON の妥当性を確認する",
+      "3. Jedit-open リポジトリに push する (GitHub Pages への反映は数分)",
+      "4. 次の起動時、対象アプリのユーザーに 1 回だけ表示される"
+    ],
+    "フィールド": {
+      "id": "必須。既読管理の鍵。重複しない文字列。同じ内容を出し直したいときは id を変える",
+      "date": "任意。記録用のメモで、表示には使わない",
+      "apps": "任意。[\"jedit\"] = 無料版のみ / [\"pro\"] = Jedit Pro のみ / [\"jedit\",\"pro\"] または省略 = 両方",
+      "minVersion": "任意。対象ビルド番号 (CFBundleVersion) の下限。空・省略で制限なし",
+      "maxVersion": "任意。対象ビルド番号の上限。空・省略で制限なし",
+      "title": "必須。日本語のタイトル (アラートの太字)",
+      "title_en": "任意。日本語以外の環境で使うタイトル。無ければ title を表示",
+      "body": "必須。日本語の本文",
+      "body_en": "任意。日本語以外の環境で使う本文。無ければ body を表示",
+      "url": "任意。書くとアラートに「詳細を見る」ボタンが付き、押すと既定のブラウザで開く",
+      "url_en": "任意。日本語以外の環境で開く URL。無ければ url を使う",
+      "priority": "任意。info (既定) / warning / critical。アラートのスタイルが変わる"
+    },
+    "注意": [
+      "言語の判定は macOS の「優先する言語」の先頭が日本語かどうかだけ。英語以外の環境もすべて _en 側になる",
+      "_en を書かないと、英語環境のユーザーにも日本語がそのまま表示される",
+      "ビルド番号の桁が Jedit (260827.0) と Jedit Pro (2608027.0) で違うので、minVersion/maxVersion を使うときは必ず apps で 1 アプリに絞る",
+      "既読は id 単位で Mac ごとに記録される。同じ内容を Jedit 用・Pro 用に分けるときは id も分ける",
+      "取得や JSON の誤りは NSLog に残すだけで、ユーザーには何も表示されない"
+    ]
+  },
+
+  "messages": [
+    {
+      "_例": "1. 両アプリ共通・全フィールドを書いた基本形",
+      "id": "2026-09-05-release-note",
+      "date": "2026-09-05",
+      "apps": ["jedit", "pro"],
+      "minVersion": "",
+      "maxVersion": "",
+      "title": "新しいバージョンを公開しました",
+      "title_en": "A new version is available",
+      "body": "App Store から更新してください。詳しい変更点はサポートページをご覧ください。",
+      "body_en": "Please update from the App Store. See the support page for the full list of changes.",
+      "url": "https://cometheart314.github.io/Jedit-open/ja/",
+      "url_en": "https://cometheart314.github.io/Jedit-open/en/",
+      "priority": "info"
+    },
+    {
+      "_例": "2. 無料版 Jedit だけに表示・最小限の書き方 (id / title / body だけ)",
+      "id": "2026-09-06-jedit-only",
+      "apps": ["jedit"],
+      "title": "Jedit 1.16 を公開しました",
+      "body": "大きな書類の全選択が速くなりました。App Store から更新してください。"
+    },
+    {
+      "_例": "3. Jedit Pro だけに表示・Pro のサポートページへ誘導",
+      "id": "2026-09-06-pro-only",
+      "date": "2026-09-06",
+      "apps": ["pro"],
+      "title": "Jedit Pro 1.04 を公開しました",
+      "title_en": "Jedit Pro 1.04 is available",
+      "body": "スマートインデックスをメニューバーからも使えるようになりました。",
+      "body_en": "Smart Index is now available from the menu bar.",
+      "url": "https://cometheart314.github.io/Jedit-Pro-docs/ja/",
+      "url_en": "https://cometheart314.github.io/Jedit-Pro-docs/en/",
+      "priority": "info"
+    },
+    {
+      "_例": "4. 特定のビルドを使っているユーザーだけに注意を促す (apps で 1 アプリに絞る)",
+      "id": "2026-09-07-jedit-260827-notice",
+      "date": "2026-09-07",
+      "apps": ["jedit"],
+      "minVersion": "260827.0",
+      "maxVersion": "260827.0",
+      "title": "1.15 をお使いの方へ",
+      "title_en": "If you are using 1.15",
+      "body": "1.15 で大きな書類の全選択が遅くなる問題がありました。1.16 で修正済みです。App Store から更新してください。",
+      "body_en": "In 1.15, Select All could be slow in large documents. This is fixed in 1.16 — please update from the App Store.",
+      "priority": "warning"
+    },
+    {
+      "_例": "5. 緊急のお知らせ (critical)。日本語のみで出すと英語環境にも日本語が表示される",
+      "id": "2026-09-08-urgent",
+      "date": "2026-09-08",
+      "title": "サポートサイト メンテナンスのお知らせ",
+      "body": "9 月 12 日 10:00〜12:00 の間、サポートサイトを停止します。ヘルプの表示に影響はありません。",
+      "priority": "critical"
+    }
+  ]
+}

@@ -35,7 +35,14 @@
 
   <section>
     <h2>Network Communication</h2>
-    <p>Jedit does not connect to the developer's servers. It never records application launches or transmits usage statistics. The network is used only to fetch an image when a Markdown document references one at an external URL, so that it can be displayed.</p>
+    <p>At launch, Jedit reads an announcements file published by the developer as a static file on GitHub Pages. In this communication:</p>
+    <ul>
+      <li>Only a standard HTTP request that reads the file is made; the application sends no information of its own</li>
+      <li>No document contents or personal information are transmitted</li>
+      <li>There is no mechanism that counts launches or users, and the developer does not collect or use access records</li>
+      <li>Whether you have read an announcement is stored only on your Mac</li>
+    </ul>
+    <p>The network is also used to fetch an image when a Markdown document references one at an external URL, so that it can be displayed.</p>
   </section>
 
   <section>
@@ -53,7 +60,7 @@
     <p>For privacy-related inquiries, please contact Artman21 User Support at <a href="mailto:support@artman21.co.jp">support@artman21.co.jp</a>.</p>
   </section>
 
-  <p style="margin-top: 48px; font-size: 13px; color: #888;">Last updated: August 20, 2026</p>
+  <p style="margin-top: 48px; font-size: 13px; color: #888;">Last updated: September 4, 2026</p>
 </main>
 <footer>
   <p>&copy; 2026 Satoshi Matsumoto. All rights reserved.</p>
