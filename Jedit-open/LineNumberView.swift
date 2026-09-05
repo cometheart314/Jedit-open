@@ -97,7 +97,10 @@ class LineNumberView: NSView {
 
     /// 行番号ガターの最小幅。エディタ既定は 40pt。Pro の比較パネル等、より
      /// タイトな幅にしたいケースでは外部から下げて使う。
-    var minimumWidth: CGFloat = 40.0 {
+    /// 桁数が少ないときに広くなりすぎないよう、2 桁ぶん (左右マージン込み) を下限とする。
+    /// 1 桁と 2 桁で幅を変えないのは、入力中に 9 行目→10 行目でガター幅が動いて
+    /// 本文が横にずれるのを避けるため。3 桁以降は applySize() が実測幅で広げる。
+    var minimumWidth: CGFloat = 23.0 {
         didSet {
             if currentWidth < minimumWidth {
                 currentWidth = minimumWidth
@@ -130,7 +133,7 @@ class LineNumberView: NSView {
     static let heightDidChangeNotification = Notification.Name("LineNumberViewHeightDidChange")
 
     // 現在のサイズ
-    private(set) var currentWidth: CGFloat = 40.0
+    private(set) var currentWidth: CGFloat = 23.0
     private(set) var currentHeight: CGFloat = 25.0
 
     // MARK: - パラグラフキャッシュ
