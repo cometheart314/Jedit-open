@@ -59,16 +59,17 @@ class EncodingManager: NSObject {
     private var encodings: [String.Encoding]?
 
     /// デフォルトでサポートするエンコーディング（CFStringEncoding値）
+    /// 日本語エディタとして実用的な初期リスト。Unicode 系・日本語系・西欧系の順。
+    /// 中国語／韓国語系は必要なユーザーが「カスタマイズ...」で追加する。
     private static let defaultEncodings: [CFStringEncoding] = [
         CFStringEncoding(CFStringBuiltInEncodings.UTF8.rawValue),
-        CFStringEncoding(CFStringBuiltInEncodings.macRoman.rawValue),
-        CFStringEncoding(CFStringBuiltInEncodings.windowsLatin1.rawValue),
+        CFStringEncoding(CFStringBuiltInEncodings.UTF16.rawValue),
         CFStringEncoding(CFStringEncodings.macJapanese.rawValue),
         CFStringEncoding(CFStringEncodings.shiftJIS.rawValue),
-        CFStringEncoding(CFStringEncodings.macChineseTrad.rawValue),
-        CFStringEncoding(CFStringEncodings.macKorean.rawValue),
-        CFStringEncoding(CFStringEncodings.macChineseSimp.rawValue),
-        CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+        CFStringEncoding(CFStringEncodings.EUC_JP.rawValue),
+        CFStringEncoding(CFStringEncodings.ISO_2022_JP.rawValue),
+        CFStringEncoding(CFStringBuiltInEncodings.macRoman.rawValue),
+        CFStringEncoding(CFStringBuiltInEncodings.windowsLatin1.rawValue)
     ]
 
     // MARK: - Initialization
