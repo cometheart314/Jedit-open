@@ -63,6 +63,8 @@
 "Encoding Warning" = "エンコーディングの警告";
 "The text could not be converted to %@. The file will be saved as UTF-8 instead." = "テキストを %@ に変換できませんでした。代わりにUTF-8で保存します。";
 "The text encoding could not be determined with high confidence. Please select the correct encoding:" = "テキストエンコーディングを高い信頼度で判定できませんでした。正しいエンコーディングを選択してください：";
+"Cannot Decode" = "読み込めません";
+"This file cannot be read as %@. Please choose another encoding." = "このファイルは %@ では読み込めません。別のエンコーディングを選んでください。";
 "The document contains characters that cannot be represented in %@." = "書類に %@ では表現できない文字が含まれています。";
 "Converting to %@ may result in data loss. Do you want to continue?" = "%@ への変換でデータが失われる可能性があります。続けますか？";
 "Cannot Convert" = "変換できません";

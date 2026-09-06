@@ -999,7 +999,7 @@ extension Document {
                 let candidates = EncodingDetector.shared.detectEncodings(from: data, fileURL: currentFileURL)
 
                 let selectedResult = MainActor.assumeIsolated {
-                    self.showEncodingSelectionDialogModal(candidates: candidates)
+                    self.showEncodingSelectionDialogModal(candidates: candidates, data: data)
                 }
 
                 guard let selectedEncoding = selectedResult,
@@ -1086,7 +1086,7 @@ extension Document {
 
                 // ドキュメントを開く前にモーダルダイアログでエンコーディングを選択させる
                 let selectedResult = MainActor.assumeIsolated {
-                    self.showEncodingSelectionDialogModal(candidates: candidates)
+                    self.showEncodingSelectionDialogModal(candidates: candidates, data: data)
                 }
 
                 guard let selectedEncoding = selectedResult,

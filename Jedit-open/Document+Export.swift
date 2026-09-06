@@ -71,9 +71,17 @@ extension Document {
     // MARK: - Encoding Selection
 
     /// エンコーディング選択ダイアログをモーダルで表示（ドキュメントを開く前に使用）
-    /// - Parameter candidates: エンコーディング候補リスト
+    ///
+    /// 判定候補だけでなく、有効なエンコーディングリスト全体を並べる。候補は自動判定で
+    /// 見つかったものを信頼度付きで上に置き、区切り線の下にそれ以外を並べる。
+    /// 候補は BOM や拡張属性が見つかると 1 個だけになることがあり、それだけを出すと
+    /// 「正しいエンコーディングを選択してください」と言いながら選択肢が 1 つしかない
+    /// 状態になってしまう。
+    /// - Parameters:
+    ///   - candidates: エンコーディング候補リスト
+    ///   - data: 対象データ。選ばれたエンコーディングで実際に読めるかの確認に使う
     /// - Returns: ユーザーが選択したエンコーディング、キャンセル時は最初の候補
-    func showEncodingSelectionDialogModal(candidates: [EncodingDetectionResult]) -> String.Encoding? {
+    func showEncodingSelectionDialogModal(candidates: [EncodingDetectionResult], data: Data) -> String.Encoding? {
         guard !candidates.isEmpty else { return nil }
 
         let alert = NSAlert()
@@ -82,26 +90,60 @@ extension Document {
         alert.alertStyle = .warning
 
         // ポップアップボタンを作成
+        // (NSPopUpButton.addItem(withTitle:) は同名項目を消してしまうため、
+        //  NSMenuItem を直接追加する)
         let popupButton = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 25), pullsDown: false)
+        let menu = popupButton.menu ?? NSMenu()
+
+        var listed = Set<String.Encoding>()
         for candidate in candidates {
-            let title = "\(candidate.name) (\(candidate.confidence)%)"
-            popupButton.addItem(withTitle: title)
-            popupButton.lastItem?.representedObject = candidate.encoding
+            let item = NSMenuItem(title: "\(candidate.name) (\(candidate.confidence)%)", action: nil, keyEquivalent: "")
+            item.representedObject = candidate.encoding
+            menu.addItem(item)
+            listed.insert(candidate.encoding)
         }
+
+        // 候補に挙がらなかったエンコーディングも選べるようにする
+        let others = EncodingManager.shared.enabledEncodings().filter {
+            !listed.contains($0) && EncodingManager.isValidEncoding($0)
+        }
+        if !others.isEmpty {
+            menu.addItem(NSMenuItem.separator())
+            for encoding in others {
+                let item = NSMenuItem(title: String.localizedName(of: encoding), action: nil, keyEquivalent: "")
+                item.representedObject = encoding
+                menu.addItem(item)
+            }
+        }
+
+        popupButton.menu = menu
+        popupButton.selectItem(at: 0)
         alert.accessoryView = popupButton
 
         alert.addButton(withTitle: "OK".localized)
         alert.addButton(withTitle: "Cancel".localized)
 
-        // モーダルで表示
-        let response = alert.runModal()
+        // 選ばれたエンコーディングで読めなければ、理由を示して選び直してもらう
+        while true {
+            let response = alert.runModal()
 
-        if response == .alertFirstButtonReturn {
-            // ユーザーが選択したエンコーディングを返す
-            return popupButton.selectedItem?.representedObject as? String.Encoding
-        } else {
-            // キャンセル時は最初の候補を返す（ファイルを開くため）
-            return candidates.first?.encoding
+            guard response == .alertFirstButtonReturn,
+                  let selected = popupButton.selectedItem?.representedObject as? String.Encoding else {
+                // キャンセル時は最初の候補を返す（ファイルを開くため）
+                return candidates.first?.encoding
+            }
+
+            if EncodingDetector.shared.decodeData(data, with: selected) != nil {
+                return selected
+            }
+
+            let failure = NSAlert()
+            failure.messageText = "Cannot Decode".localized
+            failure.informativeText = String(format: "This file cannot be read as %@. Please choose another encoding.".localized,
+                                             String.localizedName(of: selected))
+            failure.alertStyle = .warning
+            failure.addButton(withTitle: "OK".localized)
+            failure.runModal()
         }
     }
 
