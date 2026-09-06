@@ -325,6 +325,7 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
         let newBOM = (checkBox.state == .on)
         if document.hasBOM != newBOM {
             document.hasBOM = newBOM
+            document.hasExplicitBOM = true
             document.updateChangeCount(.changeDone)
             notifyEditorWindowController(for: document)
         }
@@ -398,6 +399,7 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
         if document.lineEnding == newLineEnding { return }
 
         document.lineEnding = newLineEnding
+        document.hasExplicitLineEnding = true
         document.updateChangeCount(.changeDone)
         notifyEditorWindowController(for: document)
     }
@@ -415,6 +417,8 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
     /// エンコーディング変更を適用
     private func applyEncodingChange(_ newEncoding: String.Encoding, to document: Document) {
         document.documentEncoding = newEncoding
+        // ユーザーがこの書類について明示的に選んだので、環境設定の固定値より優先する
+        document.hasExplicitEncoding = true
         document.updateChangeCount(.changeDone)
         notifyEditorWindowController(for: document)
     }

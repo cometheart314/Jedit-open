@@ -73,7 +73,7 @@
                 <popUpButton verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="SQ7-05-blb">
                     <rect key="frame" x="118" y="318" width="333" height="22"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                    <string key="toolTip">Choose the text encoding used when converting a rich text document to plain text. Existing plain text files are saved with the encoding they were opened with.</string>
+                    <string key="toolTip">Choose the text encoding to use when saving plain text files. To retain the encoding used when opened, choose Automatic. An encoding chosen for an individual document in the toolbar or the document info panel takes precedence.</string>
                     <popUpButtonCell key="cell" type="push" bezelStyle="rounded" alignment="left" controlSize="small" lineBreakMode="clipping" borderStyle="border" inset="2" arrowPosition="arrowAtCenter" preferredEdge="maxY" autoenablesItems="NO" id="Wel-L6-9Je">
                         <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
                         <font key="font" metaFont="smallSystem"/>
@@ -93,7 +93,7 @@
                 <popUpButton verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="naI-Rp-unr">
                     <rect key="frame" x="159" y="292" width="291" height="22"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                    <string key="toolTip">Choose the line ending used when converting a rich text document to plain text. Existing plain text files are saved with the line ending they were opened with.</string>
+                    <string key="toolTip">Choose the line ending to use when saving plain text files. To retain the line ending used when opened, choose Automatic. A line ending chosen for an individual document in the toolbar or the document info panel takes precedence.</string>
                     <popUpButtonCell key="cell" type="push" title="Automatic" bezelStyle="rounded" alignment="left" controlSize="small" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" tag="-1" imageScaling="proportionallyDown" inset="2" selectedItem="KyK-8k-239" id="sne-Lf-kv7">
                         <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                         <font key="font" metaFont="smallSystem"/>
@@ -121,7 +121,7 @@
                 <popUpButton verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="MBp-cy-2fs">
                     <rect key="frame" x="160" y="266" width="291" height="22"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                    <string key="toolTip">Choose whether to attach a byte order mark when converting a rich text document to plain text. Existing plain text files keep the setting they were opened with.</string>
+                    <string key="toolTip">Choose whether to attach a byte order mark when saving plain text files. To retain the setting used when opened, choose Automatic. A setting chosen for an individual document in the toolbar or the document info panel takes precedence.</string>
                     <popUpButtonCell key="cell" type="push" title="Automatic" bezelStyle="rounded" alignment="left" controlSize="small" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" tag="-1" imageScaling="proportionallyDown" inset="2" selectedItem="vLW-ji-syV" id="KJd-Bc-vkh">
                         <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                         <font key="font" metaFont="smallSystem"/>

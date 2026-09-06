@@ -23,7 +23,7 @@
 "QIZ-Z4-vW4.title" = "macOS/Unix (LF)";
 
 /* Class = "NSPopUpButton"; ibShadowedToolTip = "Choose the default text encoding to use when saving plain text files. To retain the encoding used when opened, choose Automatic."; ObjectID = "SQ7-05-blb"; */
-"SQ7-05-blb.ibShadowedToolTip" = "リッチテキストをプレーンテキストに変換するときに使用するエンコーディングです。既存のプレーンテキストファイルは、開いたときのエンコーディングで保存されます。";
+"SQ7-05-blb.ibShadowedToolTip" = "プレーンテキストファイルを保存する際に使用するエンコーディングです。開いたときのエンコーディングを維持するには「自動」を選んでください。ツールバーや書類情報パネルで書類ごとに指定した場合は、そちらが優先されます。";
 
 /* Class = "NSMenuItem"; title = "Automatic"; ObjectID = "XNM-dm-WEA"; */
 "XNM-dm-WEA.title" = "自動";
@@ -61,8 +61,8 @@
 /* Class = "NSTextFieldCell"; title = "BOM for saving:"; ObjectID = "vi4-X6-WgN"; */
 "vi4-X6-WgN.title" = "保存時のBOM:";
 
-/* Class = "NSPopUpButton"; ibShadowedToolTip = "Choose the line ending used when converting a rich text document to plain text. Existing plain text files are saved with the line ending they were opened with."; ObjectID = "naI-Rp-unr"; */
-"naI-Rp-unr.ibShadowedToolTip" = "リッチテキストをプレーンテキストに変換するときに使用する改行コードです。既存のプレーンテキストファイルは、開いたときの改行コードで保存されます。";
+/* Class = "NSPopUpButton"; ibShadowedToolTip = "Choose the line ending to use when saving plain text files. To retain the line ending used when opened, choose Automatic. A line ending chosen for an individual document in the toolbar or the document info panel takes precedence."; ObjectID = "naI-Rp-unr"; */
+"naI-Rp-unr.ibShadowedToolTip" = "プレーンテキストファイルを保存する際に使用する改行コードです。開いたときの改行コードを維持するには「自動」を選んでください。ツールバーや書類情報パネルで書類ごとに指定した場合は、そちらが優先されます。";
 
-/* Class = "NSPopUpButton"; ibShadowedToolTip = "Choose whether to attach a byte order mark when converting a rich text document to plain text. Existing plain text files keep the setting they were opened with."; ObjectID = "MBp-cy-2fs"; */
-"MBp-cy-2fs.ibShadowedToolTip" = "リッチテキストをプレーンテキストに変換するときに BOM を付けるかどうかです。既存のプレーンテキストファイルは、開いたときの状態が維持されます。";
+/* Class = "NSPopUpButton"; ibShadowedToolTip = "Choose whether to attach a byte order mark when saving plain text files. To retain the setting used when opened, choose Automatic. A setting chosen for an individual document in the toolbar or the document info panel takes precedence."; ObjectID = "MBp-cy-2fs"; */
+"MBp-cy-2fs.ibShadowedToolTip" = "プレーンテキストファイルを保存する際に BOM を付けるかどうかです。開いたときの状態を維持するには「自動」を選んでください。ツールバーや書類情報パネルで書類ごとに指定した場合は、そちらが優先されます。";

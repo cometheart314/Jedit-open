@@ -424,6 +424,8 @@ extension EditorWindowController {
     /// エンコーディング変更を適用
     internal func applyEncodingChange(_ newEncoding: String.Encoding, to document: Document) {
         document.documentEncoding = newEncoding
+        // ユーザーがこの書類について明示的に選んだので、環境設定の固定値より優先する
+        document.hasExplicitEncoding = true
         document.updateChangeCount(.changeDone)
 
         // BOM は Unicode 系エンコーディングでのみ意味を持つため、
@@ -539,6 +541,7 @@ extension EditorWindowController {
 
         // 改行コードを変更
         document.lineEnding = newLineEnding
+        document.hasExplicitLineEnding = true
         document.updateChangeCount(.changeDone)
 
         #if DEBUG
@@ -843,6 +846,7 @@ extension EditorWindowController {
         guard document.hasBOM != newValue else { return }
 
         document.hasBOM = newValue
+        document.hasExplicitBOM = true
         document.updateChangeCount(.changeDone)
 
         #if DEBUG

@@ -664,16 +664,46 @@ extension Document {
     }
 
     /// プレーンテキストの保存データを生成
+    ///
+    /// 環境設定「エンコーディング」で保存時の値を固定している場合はその値で保存する
+    /// (「どの書類も UTF-16 で保存したい」という使い方のため)。ただしツールバー・書類情報
+    /// パネル・保存パネルでその書類について明示的に指定した場合は、書類側の値を優先する。
     func dataForPlainText() throws -> Data {
-        // エンコーディング・改行コード・BOM は常に書類自身の値で保存する。
-        // Save Panel で指定された場合も applyFormatTagForSave が書類の値へ反映済みなので、
-        // ここでは区別しない。環境設定の保存時の指定は plainTextConversionDefaults() で
-        // リッチ → プレーン変換時にのみ適用する。
-        let saveEncoding = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
-        let saveLineEnding = lineEnding
-        let shouldAddBOM = hasBOM
+        let defaults = UserDefaults.standard
 
-        // 1. テキストを取得し、改行コードを変換
+        // 1. エンコーディングを決定
+        let saveEncoding: String.Encoding
+        let documentEncodingForSave = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
+        let encodingForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextEncodingForWrite)
+        let specifiedEncoding = encodingForWriteInt > 0 ? String.Encoding(rawValue: UInt(encodingForWriteInt)) : nil
+        if !hasExplicitEncoding,
+           let specifiedEncoding,
+           EncodingManager.isValidEncoding(specifiedEncoding) {
+            saveEncoding = specifiedEncoding
+        } else {
+            saveEncoding = documentEncodingForSave
+        }
+
+        // 2. 改行コードを決定
+        let saveLineEnding: LineEnding
+        let lineEndingForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextLineEndingForWrite)
+        if !hasExplicitLineEnding, lineEndingForWriteInt >= 0 {
+            saveLineEnding = LineEnding(rawValue: lineEndingForWriteInt) ?? .lf
+        } else {
+            saveLineEnding = lineEnding
+        }
+
+        // 3. BOM を付加するかどうかを決定
+        let shouldAddBOM: Bool
+        let bomForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextBomForWrite)
+        if !hasExplicitBOM, bomForWriteInt >= 0 {
+            // 0 = OFF, 1 = ON
+            shouldAddBOM = bomForWriteInt == 1
+        } else {
+            shouldAddBOM = hasBOM
+        }
+
+        // 4. テキストを取得し、改行コードを変換
         #if JEDIT_PRO
         // ルビ・傍点属性を青空文庫記法に展開してから保存する。
         // 順序: 傍点 → ルビ (ルビの《》が対象と傍点注記の間に正しく入る)
@@ -686,10 +716,10 @@ extension Document {
         #endif
         string = convertLineEndings(in: string, to: saveLineEnding)
 
-        // 1.5. 保存時のエンコーディング変換（読み込み時の逆変換）
+        // 4.5. 保存時のエンコーディング変換（読み込み時の逆変換）
         string = applyEncodingSaveConversions(string, encoding: saveEncoding)
 
-        // 2. 指定エンコーディングでエンコード
+        // 5. 指定エンコーディングでエンコード
         var encodedData: Data?
         var usedEncoding = saveEncoding
         var needsFallback = false
@@ -726,7 +756,7 @@ extension Document {
             ])
         }
 
-        // 3. BOMを付加（必要な場合）
+        // 6. BOMを付加（必要な場合）
         if shouldAddBOM {
             data = addBOM(to: data, encoding: usedEncoding)
         }
