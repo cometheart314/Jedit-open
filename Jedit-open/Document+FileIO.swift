@@ -949,8 +949,13 @@ extension Document {
             }
 
             // Preferencesの Opening Encoding 設定を取得（直接キー文字列を使用）
+            // 設定値が壊れている (実在しないエンコーディング) 場合は「自動」として扱う。
+            // そのまま指定エンコーディングとして使うと、開くたびに選択ダイアログが出る。
             let preferredEncodingInt = UserDefaults.standard.integer(forKey: "JOPlainTextEncoding")
-            let preferredEncoding: String.Encoding? = preferredEncodingInt <= 0 ? nil : String.Encoding(rawValue: UInt(preferredEncodingInt))
+            var preferredEncoding: String.Encoding? = preferredEncodingInt <= 0 ? nil : String.Encoding(rawValue: UInt(preferredEncodingInt))
+            if let candidate = preferredEncoding, !EncodingManager.isValidEncoding(candidate) {
+                preferredEncoding = nil
+            }
 
             #if DEBUG
             Swift.print("=== Encoding Detection Start ===")

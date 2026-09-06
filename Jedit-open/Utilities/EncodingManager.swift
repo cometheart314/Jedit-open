@@ -78,6 +78,23 @@ class EncodingManager: NSObject {
         super.init()
     }
 
+    // MARK: - Validation
+
+    /// 実在するエンコーディングかどうかを判定する。
+    ///
+    /// 設定ファイルの読み込みや他アプリ由来のデータには、実在しない値が紛れ込むことがある。
+    /// 特に `NoStringEncoding` (0xFFFFFFFF) は Jedit 内部で「自動」を表す番兵値であり、
+    /// これをそのままエンコーディングとして扱うと `data(using:)` が必ず失敗して
+    /// 「変換に失敗しました」の警告が保存のたびに出る。rawValue 0 も未設定を意味するため
+    /// 無効とみなす (Foundation は互換動作で ASCII に読み替えてしまう)。
+    static func isValidEncoding(_ encoding: String.Encoding) -> Bool {
+        guard encoding.rawValue != 0,
+              encoding.rawValue != noStringEncoding.rawValue else { return false }
+        let cfEncoding = CFStringConvertNSStringEncodingToEncoding(encoding.rawValue)
+        guard cfEncoding != kCFStringEncodingInvalidId else { return false }
+        return !String.localizedName(of: encoding).isEmpty
+    }
+
     // MARK: - Public Methods
 
     /// 利用可能な全てのエンコーディングをソートして返す

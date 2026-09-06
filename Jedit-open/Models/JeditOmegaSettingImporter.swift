@@ -295,9 +295,14 @@ class JeditOmegaSettingImporter {
             format.wordWrappingType = wrapType
         }
 
-        // Encoding: NSStringEncoding rawValue と String.Encoding.rawValue は同一
+        // Encoding: NSStringEncoding rawValue と String.Encoding.rawValue は同一。
+        // ただし Ω 側は「自動」を 0xFFFFFFFF で持つなど実在しない値が入ることがあるため、
+        // 検証して駄目なら既定値 (UTF-8) のままにする。
         if let encNum = dict[kNewDocEncoding] as? NSNumber {
-            format.textEncoding = UInt(encNum.uintValue)
+            let encoding = String.Encoding(rawValue: encNum.uintValue)
+            if EncodingManager.isValidEncoding(encoding) {
+                format.textEncoding = encoding.rawValue
+            }
         }
 
         // Line ending

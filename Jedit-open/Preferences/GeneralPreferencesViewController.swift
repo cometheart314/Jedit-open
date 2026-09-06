@@ -525,6 +525,44 @@ class GeneralPreferencesViewController: NSViewController {
 
     // MARK: - Export / Import / Revert All Settings
 
+    /// 書き出した設定ファイルに入れる目印のキーと版数
+    private static let settingsFileFormatKey = "JeditSettingsFileFormat"
+    private static let settingsFileAppKey = "JeditSettingsFileApp"
+    private static let settingsFileFormatVersion = 1
+
+    /// 読み込んだ設定値を検証する。
+    /// 想定した型・値でなければ nil を返し、その項目は読み込まない。
+    /// - Returns: 実際に書き込む値 (無効なエンコーディングは「自動」に倒す)
+    private static func sanitizedValue(_ value: Any, forKey key: String) -> Any? {
+        switch key {
+        case UserDefaults.Keys.plainTextEncodingForRead,
+             UserDefaults.Keys.plainTextEncodingForWrite,
+             UserDefaults.Keys.defaultEncoding:
+            guard let number = value as? NSNumber else { return nil }
+            let rawValue = number.int64Value
+            // 0 以下は「自動」。実在しないエンコーディングも「自動」に倒す。
+            guard rawValue > 0 else { return 0 }
+            let encoding = String.Encoding(rawValue: UInt(rawValue))
+            return EncodingManager.isValidEncoding(encoding) ? Int(rawValue) : 0
+
+        case UserDefaults.Keys.enabledEncodings, "Encodings":
+            guard let numbers = value as? [NSNumber] else { return nil }
+            let valid = numbers.filter {
+                EncodingManager.isValidEncoding(String.Encoding(rawValue: $0.uintValue))
+            }
+            return valid.isEmpty ? nil : valid
+
+        case "documentPresets":
+            // JSON エンコードされたプリセット配列。壊れていれば読み込まない。
+            guard let data = value as? Data,
+                  (try? JSONSerialization.jsonObject(with: data)) is [Any] else { return nil }
+            return data
+
+        default:
+            return value
+        }
+    }
+
     /// すべてのアプリ設定キーの一覧
     private static var allSettingsKeys: [String] {
         return [
@@ -611,6 +649,11 @@ class GeneralPreferencesViewController: NSViewController {
                 }
             }
 
+            // Jedit が書き出した設定ファイルであることの目印。
+            // 読み込み時に他アプリの設定ファイルを弾くために使う。
+            dict[Self.settingsFileFormatKey] = Self.settingsFileFormatVersion
+            dict[Self.settingsFileAppKey] = Bundle.main.bundleIdentifier ?? ""
+
             let plistData = NSDictionary(dictionary: dict)
             plistData.write(to: url, atomically: true)
         }
@@ -635,6 +678,48 @@ class GeneralPreferencesViewController: NSViewController {
                 return
             }
 
+            // Jedit が書き出した設定ファイルかどうかを確かめる。
+            // 目印があれば確実。無い場合 (目印を書き出していなかった頃のファイル) は、
+            // 未知のキーが 1 つも含まれないことをもって Jedit の設定ファイルとみなす。
+            //
+            // キー名の一致だけで受け入れてはいけない。JeditΩ の設定ファイルは
+            // JOPlainTextEncoding など一部のキー名が Jedit と共通で、しかも値の意味が
+            // 異なる (Ω は「自動」を 0xFFFFFFFF で持つ)。実際に Ω の設定ファイルを
+            // 読み込ませて設定が壊れた報告がある。
+            let knownKeys = Set(Self.allSettingsKeys)
+            let hasMarker = dict[Self.settingsFileFormatKey] != nil
+            let unknownKeys = dict.keys.filter {
+                !knownKeys.contains($0) && $0 != Self.settingsFileFormatKey && $0 != Self.settingsFileAppKey
+            }
+
+            if !hasMarker && !unknownKeys.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = NSLocalizedString("Import Failed", comment: "")
+                alert.informativeText = NSLocalizedString("This file was not exported by Jedit. Settings files from other applications, including JeditΩ, cannot be imported.", comment: "")
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
+                alert.beginSheetModal(for: window, completionHandler: nil)
+                return
+            }
+
+            // 既知のキーだけを取り出し、値も検証する。
+            var settingsToApply = [String: Any]()
+            for key in Self.allSettingsKeys {
+                guard let value = dict[key],
+                      let sanitized = Self.sanitizedValue(value, forKey: key) else { continue }
+                settingsToApply[key] = sanitized
+            }
+
+            if settingsToApply.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = NSLocalizedString("Import Failed", comment: "")
+                alert.informativeText = NSLocalizedString("This file does not contain any Jedit settings.", comment: "")
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
+                alert.beginSheetModal(for: window, completionHandler: nil)
+                return
+            }
+
             // 確認アラートを表示
             let confirm = NSAlert()
             confirm.messageText = NSLocalizedString("Import All Settings", comment: "")
@@ -645,7 +730,7 @@ class GeneralPreferencesViewController: NSViewController {
             confirm.beginSheetModal(for: window) { confirmResponse in
                 guard confirmResponse == .alertFirstButtonReturn else { return }
 
-                for (key, value) in dict {
+                for (key, value) in settingsToApply {
                     self.defaults.set(value, forKey: key)
                 }
 

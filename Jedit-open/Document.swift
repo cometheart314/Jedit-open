@@ -917,7 +917,10 @@ class Document: NSDocument {
 
             // プレーンテキストの場合のみ、エンコーディング・改行コード・BOMを設定
             // エンコーディングを設定
-            self.documentEncoding = String.Encoding(rawValue: data.format.textEncoding)
+            // プリセットには他アプリ由来の値が入ることがあるため検証する。
+            // 実在しない値をそのまま使うと保存のたびに変換失敗の警告が出る。
+            let presetEncoding = String.Encoding(rawValue: data.format.textEncoding)
+            self.documentEncoding = EncodingManager.isValidEncoding(presetEncoding) ? presetEncoding : .utf8
 
             // 改行コードを設定（NewDocData.FormatData.LineEndingType → LineEnding）
             switch data.format.lineEndingType {
