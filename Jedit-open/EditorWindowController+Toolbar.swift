@@ -139,6 +139,7 @@ extension EditorWindowController {
         // 初期表示を更新
         updateEncodingToolbarItem()
         updateLineEndingToolbarItem()
+        updateBomToolbarItem()
 
         // ツールバー変更通知を監視
         NotificationCenter.default.addObserver(
@@ -424,6 +425,10 @@ extension EditorWindowController {
     internal func applyEncodingChange(_ newEncoding: String.Encoding, to document: Document) {
         document.documentEncoding = newEncoding
         document.updateChangeCount(.changeDone)
+
+        // BOM は Unicode 系エンコーディングでのみ意味を持つため、
+        // エンコーディングが変わったら BOM 項目の可否も見直す
+        updateBomToolbarItem()
 
         #if DEBUG
         Swift.print("Encoding changed to: \(String.localizedName(of: newEncoding))")
@@ -762,6 +767,89 @@ extension EditorWindowController {
         }
     }
 
+    // MARK: - Toolbar BOM Item
+
+    /// BOM ツールバーアイテムを作成 (JeditΩ の BOM 項目に相当)
+    ///
+    /// Ω と同じくチェックボックス 1 個の構成。BOM は Unicode 系エンコーディングでしか
+    /// 意味を持たないため、プレーンテキストかつ Unicode のときだけ操作できる。
+    internal func createBomToolbarItem() -> NSToolbarItem {
+        let checkbox = NSButton(checkboxWithTitle: "BOM", target: self, action: #selector(bomCheckboxChanged(_:)))
+        checkbox.font = NSFont.systemFont(ofSize: 11)
+        checkbox.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        checkbox.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            checkbox.heightAnchor.constraint(equalToConstant: 22)
+        ])
+        applyBomState(to: checkbox)
+
+        let item = NSToolbarItem(itemIdentifier: Self.bomToolbarItemIdentifier)
+        item.label = "BOM"
+        item.paletteLabel = "BOM"
+        item.toolTip = "Attach a byte order mark when saving".localized
+        item.view = checkbox
+
+        self.bomToolbarItem = item
+
+        return item
+    }
+
+    /// BOM チェックボックスを取得
+    internal func getBomCheckbox() -> NSButton? {
+        // まずキャッシュされたアイテムから取得を試みる
+        if let checkbox = bomToolbarItem?.view as? NSButton {
+            return checkbox
+        }
+        // ツールバーから直接検索
+        guard let toolbar = cachedToolbar else { return nil }
+        for item in toolbar.items {
+            if item.itemIdentifier == Self.bomToolbarItemIdentifier,
+               let checkbox = item.view as? NSButton {
+                // キャッシュを更新
+                self.bomToolbarItem = item
+                return checkbox
+            }
+        }
+        return nil
+    }
+
+    /// BOM ツールバーアイテムを更新
+    func updateBomToolbarItem() {
+        guard let checkbox = getBomCheckbox() else { return }
+        applyBomState(to: checkbox)
+    }
+
+    /// 現在の書類の状態をチェックボックスに反映する
+    private func applyBomState(to checkbox: NSButton) {
+        let isPlainText = textDocument?.documentType == .plain
+        let encoding = textDocument?.documentEncoding ?? .utf8
+        let isAvailable = isPlainText && EncodingManager.isUnicodeEncoding(encoding)
+
+        checkbox.isEnabled = isAvailable
+        checkbox.state = (isAvailable && textDocument?.hasBOM == true) ? .on : .off
+    }
+
+    /// BOM チェックボックスの変更ハンドラ
+    @objc internal func bomCheckboxChanged(_ sender: NSButton) {
+        guard let document = textDocument,
+              document.documentType == .plain,
+              EncodingManager.isUnicodeEncoding(document.documentEncoding) else {
+            // 操作できない状態なら表示を元に戻す
+            updateBomToolbarItem()
+            return
+        }
+
+        let newValue = (sender.state == .on)
+        guard document.hasBOM != newValue else { return }
+
+        document.hasBOM = newValue
+        document.updateChangeCount(.changeDone)
+
+        #if DEBUG
+        Swift.print("BOM changed to: \(newValue)")
+        #endif
+    }
+
     // MARK: - NSToolbarDelegate
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -773,6 +861,9 @@ extension EditorWindowController {
         }
         if itemIdentifier == Self.lineEndingToolbarItemIdentifier {
             return createLineEndingToolbarItem()
+        }
+        if itemIdentifier == Self.bomToolbarItemIdentifier {
+            return createBomToolbarItem()
         }
         if itemIdentifier == Self.writingProgressToolbarItemIdentifier {
             return createWritingProgressToolbarItem()
@@ -817,6 +908,7 @@ extension EditorWindowController {
             Self.findToolbarItemIdentifier,
             Self.encodingToolbarItemIdentifier,
             Self.lineEndingToolbarItemIdentifier,
+            Self.bomToolbarItemIdentifier,
             Self.writingProgressToolbarItemIdentifier,
             Self.bookmarkToolbarItemIdentifier,
             Self.speakToolbarItemIdentifier

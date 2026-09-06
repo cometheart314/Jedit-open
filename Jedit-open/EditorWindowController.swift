@@ -57,6 +57,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     static let findToolbarItemIdentifier = NSToolbarItem.Identifier("FindItem")
     static let encodingToolbarItemIdentifier = NSToolbarItem.Identifier("EncodingItem")
     static let lineEndingToolbarItemIdentifier = NSToolbarItem.Identifier("LineEndingItem")
+    static let bomToolbarItemIdentifier = NSToolbarItem.Identifier("BomItem")
     static let writingProgressToolbarItemIdentifier = NSToolbarItem.Identifier("WritingProgressItem")
     static let bookmarkToolbarItemIdentifier = NSToolbarItem.Identifier("BookmarkItem")
     static let speakToolbarItemIdentifier = NSToolbarItem.Identifier("SpeakItem")
@@ -71,6 +72,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     var encodingToolbarItem: NSToolbarItem?
     var lineEndingToolbarItem: NSToolbarItem?
+    var bomToolbarItem: NSToolbarItem?
     var writingProgressToolbarItem: NSToolbarItem?
     lazy var writingGoalPanel = WritingGoalPanel()
     /// ツールバー非表示時にインスタンスを保持する（window.toolbar = nil にしても参照を保持）
@@ -550,6 +552,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // ツールバーアイテムを更新
         updateEncodingToolbarItem()
         updateLineEndingToolbarItem()
+        updateBomToolbarItem()
 
         // テキストタイプボタンを更新
         updateTextTypeButtons()

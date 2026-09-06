@@ -194,6 +194,7 @@
 "Document type" = "書類の種類";
 "Document text encoding" = "テキストエンコーディング";
 "Document line ending format" = "改行コード";
+"Attach a byte order mark when saving" = "保存時に BOM (バイトオーダーマーク) を付ける";
 "Document scale" = "表示倍率";
 
 /* Document Info Panel - Row Names */

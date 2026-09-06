@@ -424,6 +424,7 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
         if let windowController = document.windowControllers.first as? EditorWindowController {
             windowController.updateEncodingToolbarItem()
             windowController.updateLineEndingToolbarItem()
+            windowController.updateBomToolbarItem()
         }
     }
 
