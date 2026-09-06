@@ -637,63 +637,43 @@ extension Document {
         }
     }
 
-    /// プレーンテキストの保存データを生成
-    func dataForPlainText() throws -> Data {
+    /// リッチテキスト → プレーンテキスト変換時に適用する既定値。
+    ///
+    /// 環境設定「エンコーディング」の保存時の指定は、ここでだけ使う。JeditΩ とテキストエディットが
+    /// 同じ仕様で、Ω のヘルプにも「リッチテキストからプレーンテキストに変換したときに、
+    /// ここでの指定が反映されます」と明記されている。既存のプレーンテキスト書類の保存では
+    /// 使わない (使うと、開いた書類が上書き保存や自動保存のたびに別のエンコーディングへ
+    /// 変換されてしまう)。
+    static func plainTextConversionDefaults() -> (encoding: String.Encoding, lineEnding: LineEnding, hasBOM: Bool) {
         let defaults = UserDefaults.standard
 
-        // Save Panel のフォーマット選択で Plain Text が選ばれた場合は
-        // Save Panel のポップアップの値を優先する（UserDefaults の設定をバイパス）
-        let useSavePanelValues = savePanelFormatTag != nil
+        // エンコーディング (自動 = UTF-8)
+        let encodingInt = defaults.integer(forKey: UserDefaults.Keys.plainTextEncodingForWrite)
+        let specified = encodingInt > 0 ? String.Encoding(rawValue: UInt(encodingInt)) : nil
+        let encoding = (specified.map { EncodingManager.isValidEncoding($0) } == true) ? specified! : .utf8
 
-        // 1. エンコーディングを決定
-        let saveEncoding: String.Encoding
-        if useSavePanelValues {
-            // Save Panel の値を使用（applyFormatTagForSave で documentEncoding に設定済み）
-            saveEncoding = documentEncoding
-        } else {
-            let encodingForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextEncodingForWrite)
-            if encodingForWriteInt <= 0 {
-                // Automatic: Documentのプロパティを使用
-                saveEncoding = documentEncoding
-            } else {
-                // 指定されたエンコーディングを使用
-                saveEncoding = String.Encoding(rawValue: UInt(encodingForWriteInt))
-            }
-        }
+        // 改行コード (自動 = LF)
+        let lineEndingInt = defaults.integer(forKey: UserDefaults.Keys.plainTextLineEndingForWrite)
+        let lineEnding = lineEndingInt < 0 ? LineEnding.lf : (LineEnding(rawValue: lineEndingInt) ?? .lf)
 
-        // 2. 改行コードを決定
-        let saveLineEnding: LineEnding
-        if useSavePanelValues {
-            // Save Panel の値を使用（applyFormatTagForSave で lineEnding に設定済み）
-            saveLineEnding = lineEnding
-        } else {
-            let lineEndingForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextLineEndingForWrite)
-            if lineEndingForWriteInt < 0 {
-                // Automatic: Documentのプロパティを使用
-                saveLineEnding = lineEnding
-            } else {
-                // 指定された改行コードを使用
-                saveLineEnding = LineEnding(rawValue: lineEndingForWriteInt) ?? .lf
-            }
-        }
+        // BOM (自動 = 付けない)
+        let bomInt = defaults.integer(forKey: UserDefaults.Keys.plainTextBomForWrite)
+        let hasBOM = bomInt == 1
 
-        // 3. BOMを付加するかどうかを決定
-        let shouldAddBOM: Bool
-        if useSavePanelValues {
-            // Save Panel の値を使用（applyFormatTagForSave で hasBOM に設定済み）
-            shouldAddBOM = hasBOM
-        } else {
-            let bomForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextBomForWrite)
-            if bomForWriteInt < 0 {
-                // Automatic: Documentのプロパティを使用
-                shouldAddBOM = hasBOM
-            } else {
-                // 0 = OFF, 1 = ON
-                shouldAddBOM = bomForWriteInt == 1
-            }
-        }
+        return (encoding, lineEnding, hasBOM)
+    }
 
-        // 4. テキストを取得し、改行コードを変換
+    /// プレーンテキストの保存データを生成
+    func dataForPlainText() throws -> Data {
+        // エンコーディング・改行コード・BOM は常に書類自身の値で保存する。
+        // Save Panel で指定された場合も applyFormatTagForSave が書類の値へ反映済みなので、
+        // ここでは区別しない。環境設定の保存時の指定は plainTextConversionDefaults() で
+        // リッチ → プレーン変換時にのみ適用する。
+        let saveEncoding = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
+        let saveLineEnding = lineEnding
+        let shouldAddBOM = hasBOM
+
+        // 1. テキストを取得し、改行コードを変換
         #if JEDIT_PRO
         // ルビ・傍点属性を青空文庫記法に展開してから保存する。
         // 順序: 傍点 → ルビ (ルビの《》が対象と傍点注記の間に正しく入る)
@@ -706,10 +686,10 @@ extension Document {
         #endif
         string = convertLineEndings(in: string, to: saveLineEnding)
 
-        // 4.5. 保存時のエンコーディング変換（読み込み時の逆変換）
+        // 1.5. 保存時のエンコーディング変換（読み込み時の逆変換）
         string = applyEncodingSaveConversions(string, encoding: saveEncoding)
 
-        // 5. 指定エンコーディングでエンコード
+        // 2. 指定エンコーディングでエンコード
         var encodedData: Data?
         var usedEncoding = saveEncoding
         var needsFallback = false
@@ -746,7 +726,7 @@ extension Document {
             ])
         }
 
-        // 6. BOMを付加（必要な場合）
+        // 3. BOMを付加（必要な場合）
         if shouldAddBOM {
             data = addBOM(to: data, encoding: usedEncoding)
         }

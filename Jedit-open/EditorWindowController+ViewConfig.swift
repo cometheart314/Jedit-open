@@ -928,10 +928,13 @@ extension EditorWindowController {
             // Rich → Plain
             document.documentType = .plain
 
-            // プレーンテキスト用のエンコーディング・改行コード・BOMをデフォルトに設定
-            document.documentEncoding = .utf8
-            document.lineEnding = .lf
-            document.hasBOM = false
+            // プレーンテキスト用のエンコーディング・改行コード・BOM を設定。
+            // 環境設定「エンコーディング」の保存時の指定が反映されるのはこの場面だけ
+            // (JeditΩ・テキストエディットと同じ仕様)。既定値は UTF-8 / LF / BOM なし。
+            let plainDefaults = Document.plainTextConversionDefaults()
+            document.documentEncoding = plainDefaults.encoding
+            document.lineEnding = plainDefaults.lineEnding
+            document.hasBOM = plainDefaults.hasBOM
 
             // presetDataを更新
             document.presetData?.format.richText = false
