@@ -490,6 +490,20 @@ class JeditTextView: NSTextView {
             var attrs = textStorage.attributes(at: attrIndex, effectiveRange: nil)
             // リンク属性は持ち越さない（リンク文字列の直後でリンクが継続するのを防ぐ）
             attrs.removeValue(forKey: .link)
+            // 表 (NSTextTable) のセルは改行で区切られるため、あるセルの先頭に
+            // カーソルを置くと「直前の文字」は前のセル末尾の改行になる。その段落
+            // スタイルをそのまま持ち越すと、入力した文字が前のセルに属する段落
+            // として挿入され、表の枠が壊れる。カーソル位置自身とセル (textBlocks)
+            // が食い違う場合は、カーソル位置の段落スタイルを優先する。
+            if attrIndex != firstRange.location,
+               firstRange.location < textStorage.length,
+               let styleAtCaret = textStorage.attribute(.paragraphStyle, at: firstRange.location,
+                                                        effectiveRange: nil) as? NSParagraphStyle {
+                let borrowedBlocks = (attrs[.paragraphStyle] as? NSParagraphStyle)?.textBlocks ?? []
+                if borrowedBlocks != styleAtCaret.textBlocks {
+                    attrs[.paragraphStyle] = styleAtCaret
+                }
+            }
             typingAttributes = attrs
         }
     }

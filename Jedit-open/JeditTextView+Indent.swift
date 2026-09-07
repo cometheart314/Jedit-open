@@ -55,6 +55,14 @@ extension JeditTextView {
     /// タブキーが押されたときの処理
     /// 複数行選択中はインデント、それ以外はタブ/スペース挿入
     override func insertTab(_ sender: Any?) {
+        // リッチテキストの表内では NSTextView 標準のセル移動に委ねる
+        // (リテラルなタブを insertText で挿入すると typingAttributes が適用され、
+        //  セルの NSTextTableBlock を持つ段落スタイルが失われて表の枠が壊れる)
+        if isInRichTextTableAtCaret() {
+            super.insertTab(sender)
+            return
+        }
+
         // 複数行選択中の場合はインデント動作
         if selectionSpansMultipleLines() {
             shiftRight(sender)
@@ -82,6 +90,12 @@ extension JeditTextView {
     /// Shift+Tab が押されたときの処理
     /// 複数行選択中はアンインデント
     override func insertBacktab(_ sender: Any?) {
+        // リッチテキストの表内では NSTextView 標準のセル移動 (前のセルへ) に委ねる
+        if isInRichTextTableAtCaret() {
+            super.insertBacktab(sender)
+            return
+        }
+
         // リッチテキストのリスト内では NSTextView 標準のリスト階層降格に委ねる
         if isInRichTextListAtCaret() {
             super.insertBacktab(sender)
@@ -91,6 +105,19 @@ extension JeditTextView {
     }
 
     /// カーソル位置がリッチテキストの NSTextList を持つ段落内にあるか判定
+    /// カーソル位置がリッチテキストの表 (NSTextTable) のセル内にあるか判定
+    func isInRichTextTableAtCaret() -> Bool {
+        guard !isPlainText, let textStorage = textStorage, textStorage.length > 0 else {
+            return false
+        }
+        let loc = selectedRange().location
+        let checkIndex = min(max(loc, 0), textStorage.length - 1)
+        if let style = textStorage.attribute(.paragraphStyle, at: checkIndex, effectiveRange: nil) as? NSParagraphStyle {
+            return style.textBlocks.contains { $0 is NSTextTableBlock }
+        }
+        return false
+    }
+
     private func isInRichTextListAtCaret() -> Bool {
         guard !isPlainText, let textStorage = textStorage, textStorage.length > 0 else {
             return false
@@ -244,6 +271,14 @@ extension JeditTextView {
               let presetData = windowController.textDocument?.presetData,
               presetData.format.autoIndent else {
             // Auto Indent が無効な場合は通常の改行
+            super.insertNewline(sender)
+            return
+        }
+
+        // リッチテキストの表内では super に委譲する
+        // （insertText() で改行を挿入すると typingAttributes が適用され、セルの
+        //  NSTextTableBlock を持つ段落スタイルが失われて表の枠が壊れるため）
+        if isInRichTextTableAtCaret() {
             super.insertNewline(sender)
             return
         }
