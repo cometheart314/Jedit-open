@@ -602,27 +602,13 @@ class JeditTextView: NSTextView {
     /// 挿入点の矩形は幅 0 (縦書きでは高さ 0) になるため使えない。軸ごとに内包を見る。
     private func isLocationAlreadyVisible(_ location: Int) -> Bool {
         guard let cursorRect = caretRect(at: location) else { return false }
-        // ズーム時のサブピクセル座標精度問題に対応するため、visibleRect に少しマージンを持たせる
-        let marginedVisibleRect = visibleRect.insetBy(dx: -2, dy: -2)
+        // ズーム時のサブピクセル座標精度問題に対応するため、少しマージンを持たせる。
+        // ルーラーに隠れる帯は除いた領域で判定する (visibleContentRect 参照)。
+        let marginedVisibleRect = visibleContentRect.insetBy(dx: -2, dy: -2)
 
-        // 縦書きは従来どおり軸ごとの重なりで判定する。
-        //
-        // 座標系は縦横で食い違わない (縦書きは boundsRotation = 90 で bounds ごと
-        // 回転しており、boundingRect も visibleRect も同じ bounds 座標系。実測で
-        // frame {1665,529} / bounds {529,1665} / rot 90 を確認)。にもかかわらず、
-        // 縦書きでは内包にしても左端の行での追従が直らなかった。可視判定と実際の
-        // 見え方がずれる原因が未解明なので、縦書きは触らず従来の挙動を保つ。
-        if isVerticalTextLayout {
-            let xOverlap = cursorRect.maxX >= marginedVisibleRect.minX
-                && cursorRect.minX <= marginedVisibleRect.maxX
-            let yOverlap = cursorRect.maxY >= marginedVisibleRect.minY
-                && cursorRect.minY <= marginedVisibleRect.maxY
-            return xOverlap && yOverlap
-        }
-
-        // 横書きは内包で判定する。重なりだと画面の端で半分だけ覗いている文字まで
-        // 「見えている」と扱われ、最下行の右端で入力した文字が隠れたまま
-        // スクロールが止まってしまう。
+        // 縦書き・横書きとも内包で判定する。重なりだと画面の端で半分だけ覗いている
+        // 文字まで「見えている」と扱われ、入力中の文字が端に隠れたままスクロールが
+        // 止まってしまう (横書きなら最下行の右端、縦書きなら左端の行で再現)。
         let containsX = cursorRect.minX >= marginedVisibleRect.minX
             && cursorRect.maxX <= marginedVisibleRect.maxX
         let containsY = cursorRect.minY >= marginedVisibleRect.minY
@@ -644,6 +630,26 @@ class JeditTextView: NSTextView {
             return true
         }
         return false
+    }
+
+    /// ルーラーに隠れる帯を除いた、実際に本文が見えている領域。
+    ///
+    /// AppKit はルーラーの厚みを clip view の frame ではなく bounds 原点で吸収する
+    /// (EditorWindowController+ViewConfig.swift の documentScrollOffset 参照)。
+    /// そのため `visibleRect` にはルーラーの下に隠れている帯が含まれてしまい、
+    /// そこにキャレットがあっても「見えている」と判定されてしまう。縦書きでは縦ルーラーが
+    /// 左端に出るため、左端の行に入力した文字がルーラーの下に隠れているのに追従スクロール
+    /// しない、という症状になっていた (実測: 可視範囲が言う端まで 14pt の余裕があるのに
+    /// 実際には隠れている = ルーラーの厚みぶん)。
+    ///
+    /// 厚みがどの辺に効くかは書字方向と AppKit の内部事情で変わるため、方向を決め打ちせず
+    /// 四辺すべてを縮める。判定が厳しくなる方向なので、取りこぼして隠れたままになるより安全。
+    private var visibleContentRect: NSRect {
+        let rect = visibleRect
+        guard let scrollView = enclosingScrollView, scrollView.rulersVisible else { return rect }
+        let ruler = isVerticalTextLayout ? scrollView.verticalRulerView : scrollView.horizontalRulerView
+        guard let thickness = ruler?.requiredThickness, thickness > 0 else { return rect }
+        return rect.insetBy(dx: thickness, dy: thickness)
     }
 
     /// 指定位置のキャレット矩形 (テキストビュー座標系)。面積を持たないときは nil。
