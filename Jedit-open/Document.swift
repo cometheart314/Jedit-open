@@ -1312,8 +1312,20 @@ class Document: NSDocument {
            let modDate = attrs[.modificationDate] as? Date {
             MainActor.assumeIsolated { self.fileModificationDate = modDate }
         }
-        // 過去に中断された安全保存が残した一時ファイルがあれば掃除する。
-        Self.cleanupSafeSaveLeftovers(for: url)
+        // ここで .sb-* を掃除してはいけない。
+        //
+        // NSDocument のバージョン保全 (NSFileVersion) は writeSafely から戻ったあとに
+        // AppKit が行い、その材料として書類と同じフォルダの `<名前>.sb-XXXX` を使う。
+        // 以前ここで掃除していたため、AppKit が使う前の現役の一時ファイルを消してしまい、
+        // 「NSFileVersion tried to add a new generation and failed ... No such file or
+        // directory」で版の作成に失敗し続けていた (= バージョンをブラウズしても履歴が
+        // 出ない)。
+        //
+        // 掃除の呼び出しは事後リカバリ方式だった頃の名残で、当時は 513 で失敗して救済した
+        // ときにだけ走る例外処理だった。先手方式に変えて writeSafely を常にバイパスする
+        // ようになった結果、通常の保存でも毎回走るようになっていた。
+        // 先手方式では安全保存を経由しないので、この経路で残骸が生じることはない。
+        // 救済経路 (save 完了時 / close 時) の掃除はそのまま残してある。
     }
 
     /// RTFD パッケージを安全保存を経由せずアトミックに書き込む。
