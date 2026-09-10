@@ -590,9 +590,70 @@ class JeditTextView: NSTextView {
     ///   `NSRect.isEmpty` (片軸 0 で true) ではガードが効かない。width/height 両方が 0 のときだけ無効とみなす。
     /// - origin 1 点でなく rect 全体と visibleRect の軸別重なりで判定する。
     ///   `NSRect.intersects` は片軸 0 の rect で false を返すため使わない。
+    /// キャレットが可視領域に「完全に収まっている」か。
+    ///
+    /// 以前は軸ごとの重なりで判定していたが、それだと画面の端で半分だけ覗いている
+    /// 文字まで「見えている」と扱われる。自動スクロールをそれで抑制すると、入力中の
+    /// 文字が端に隠れたままスクロールが止まる (横書きなら最下行の右端、縦書きなら
+    /// 左端の行で再現)。そのため内包判定に変えた。端にかかっている間はスクロールが
+    /// 通り、完全に見える位置まで動いた時点で以降は抑制されるので、暴走はしない。
+    ///
+    /// `NSRect.contains(_:)` は幅または高さが 0 の矩形を常に「含まれない」と判定する。
+    /// 挿入点の矩形は幅 0 (縦書きでは高さ 0) になるため使えない。軸ごとに内包を見る。
     private func isLocationAlreadyVisible(_ location: Int) -> Bool {
+        guard let cursorRect = caretRect(at: location) else { return false }
+        // ズーム時のサブピクセル座標精度問題に対応するため、visibleRect に少しマージンを持たせる
+        let marginedVisibleRect = visibleRect.insetBy(dx: -2, dy: -2)
+
+        // 縦書きは従来どおり軸ごとの重なりで判定する。
+        //
+        // 座標系は縦横で食い違わない (縦書きは boundsRotation = 90 で bounds ごと
+        // 回転しており、boundingRect も visibleRect も同じ bounds 座標系。実測で
+        // frame {1665,529} / bounds {529,1665} / rot 90 を確認)。にもかかわらず、
+        // 縦書きでは内包にしても左端の行での追従が直らなかった。可視判定と実際の
+        // 見え方がずれる原因が未解明なので、縦書きは触らず従来の挙動を保つ。
+        if isVerticalTextLayout {
+            let xOverlap = cursorRect.maxX >= marginedVisibleRect.minX
+                && cursorRect.minX <= marginedVisibleRect.maxX
+            let yOverlap = cursorRect.maxY >= marginedVisibleRect.minY
+                && cursorRect.minY <= marginedVisibleRect.maxY
+            return xOverlap && yOverlap
+        }
+
+        // 横書きは内包で判定する。重なりだと画面の端で半分だけ覗いている文字まで
+        // 「見えている」と扱われ、最下行の右端で入力した文字が隠れたまま
+        // スクロールが止まってしまう。
+        let containsX = cursorRect.minX >= marginedVisibleRect.minX
+            && cursorRect.maxX <= marginedVisibleRect.maxX
+        let containsY = cursorRect.minY >= marginedVisibleRect.minY
+            && cursorRect.maxY <= marginedVisibleRect.maxY
+        return containsX && containsY
+    }
+
+    /// この textView が縦書きかどうか。
+    ///
+    /// `layoutOrientation` だけに頼らない。Jedit は書字方向を EditorWindowController 側の
+    /// `isVerticalLayout` でも保持しており、textView を作り直す経路 (ページモード等) では
+    /// `setLayoutOrientation` の適用タイミング次第で `layoutOrientation` がまだ
+    /// `.horizontal` のことがある。取りこぼすと横書き用のスクロール抑制が縦書きにかかり、
+    /// カーソル追従が止まるため、どちらか一方でも縦書きなら縦書きとして扱う。
+    private var isVerticalTextLayout: Bool {
+        if layoutOrientation == .vertical { return true }
+        if let controller = window?.windowController as? EditorWindowController,
+           controller.isVerticalLayout {
+            return true
+        }
+        return false
+    }
+
+    /// 指定位置のキャレット矩形 (テキストビュー座標系)。面積を持たないときは nil。
+    ///
+    /// 縦書きでは `boundingRect(forGlyphRange: length=0)` が `width=0, height=行高さ` の
+    /// 細い rect を返すため、`NSRect.isEmpty` (片軸 0 で true) では誤判定する。
+    /// width/height の両方が 0 のときだけ無効とみなす。
+    private func caretRect(at location: Int) -> NSRect? {
         guard let layoutManager = layoutManager, let textContainer = textContainer else {
-            return false
+            return nil
         }
         let glyphCount = layoutManager.numberOfGlyphs
         let clamped = min(location, glyphCount)
@@ -606,16 +667,70 @@ class JeditTextView: NSTextView {
         } else {
             endRect = layoutManager.extraLineFragmentRect
         }
-        let hasArea = endRect.width > 0 || endRect.height > 0
-        guard hasArea else { return false }
-        let cursorRect = endRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-        // ズーム時のサブピクセル座標精度問題に対応するため、visibleRect に少しマージンを持たせる
-        let marginedVisibleRect = visibleRect.insetBy(dx: -2, dy: -2)
-        let xOverlap = cursorRect.maxX >= marginedVisibleRect.minX
-            && cursorRect.minX <= marginedVisibleRect.maxX
-        let yOverlap = cursorRect.maxY >= marginedVisibleRect.minY
-            && cursorRect.minY <= marginedVisibleRect.maxY
-        return xOverlap && yOverlap
+        guard endRect.width > 0 || endRect.height > 0 else { return nil }
+        return endRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// このスクロール要求が「既に見えているものを見せ直すだけ」かどうか。
+    ///
+    /// length == 0 は insertText 等が呼ぶ単独キャレット位置の可視化要求で、
+    /// キャレットが見えていれば何もしなくてよい。
+    ///
+    /// length > 0 の要求には、性質のまったく違う 2 種類が混ざっている。
+    ///
+    /// 1. 呼び出し側が意図した「まだ見えていない場所を見せる」要求。ペースト範囲・
+    ///    検索ヒット・ブックマーク・AppleScript のいずれも、例外なく setSelectedRange
+    ///    してから呼ぶので、範囲は選択範囲と一致する。
+    ///
+    /// 2. AppKit がテキストビューのリサイズに付随して投げてくる自動補正。
+    ///    `_resizeTextViewForTextContainer:` が「レイアウト済み範囲」を渡してくるだけで、
+    ///    選択範囲とは無関係 (実測で sel={8,0} に対し range={18,724})。
+    ///
+    /// 選択範囲と一致しない length > 0 の要求は 2 とみなして捨てる。一致する場合も、
+    /// その位置が既に見えているなら見せ直す必要はない。
+    private func isRedundantVisibilityRequest(_ range: NSRange) -> Bool {
+        guard range.location != NSNotFound else { return false }
+        if range.length == 0 {
+            return isLocationAlreadyVisible(range.location)
+        }
+        // 縦書きは従来どおり length > 0 を常に super へ渡す。以下の判定は横書きの
+        // 勝手スクロール対策として足したもので、縦書きでは可視判定が座標系の都合で
+        // 当てにならず (isLocationAlreadyVisible のコメント参照)、追従スクロールまで
+        // 止めてしまう。縦書きの勝手スクロールは scrollToVisible 側の既存ガードが担う。
+        guard !isVerticalTextLayout else { return false }
+        guard range == selectedRange() else { return true }
+        return isLocationAlreadyVisible(range.location)
+    }
+
+    /// AppKit の自動スクロールは `scrollRangeToVisible` / `scrollToVisible` だけでなく、
+    /// `scrollPoint:` (Swift では `scroll(_:)`) からも来る。
+    ///
+    /// `_resizeTextViewForTextContainer:` は、テキストビューの寸法を測り直したあと
+    /// 分岐によって `scrollRangeToVisible` を呼ぶ経路と `scrollPoint:` を呼ぶ経路の
+    /// 両方を持つ (実測でオフセット +2768 と +2844)。日本語入力中は setMarkedText →
+    /// textStorage の endEditing → このリサイズ、という流れが 1 打鍵ごとに走るため、
+    /// 後者の経路から勝手なスクロールが漏れ、書類の先頭付近を編集していると 1 行目が
+    /// 画面外へ押し出されていた。scrollPoint: は他の 2 つとは別のメソッドなので、
+    /// あちらのガードでは止められない。
+    ///
+    /// Jedit 自身はこのメソッドを呼んでいないため、ここで抑制して困るのは AppKit の
+    /// 自動補正だけ。キャレットが画面外にあるときは通すので、カーソル追従は保たれる。
+    override func scroll(_ point: NSPoint) {
+        // 縦書きは対象外。座標系の都合で可視判定が当てにならず、カーソル追従まで
+        // 止めてしまう (isLocationAlreadyVisible のコメント参照)。
+        // 他のどの判定よりも先に返して、縦書きでは完全に素通しにする。
+        if isVerticalTextLayout {
+            super.scroll(point)
+            return
+        }
+        // 正当な scrollRangeToVisible の内部処理由来は通す。
+        if isInsideScrollRangeToVisible {
+            super.scroll(point)
+            return
+        }
+        if suppressScrollRangeToVisible { return }
+        if isLocationAlreadyVisible(selectedRange().location) { return }
+        super.scroll(point)
     }
 
     override func scrollRangeToVisible(_ range: NSRange) {
@@ -625,11 +740,7 @@ class JeditTextView: NSTextView {
         // 無限ループが発生する問題を回避）
         if isInsideScrollRangeToVisible { return }
 
-        // length == 0 の単独キャレット位置スクロール要求 (NSTextView の insertText 等が
-        // 内部的に呼ぶもの) のみ、キャレットが既に見えていればガードする。
-        // length > 0 はペースト範囲全体や検索ヒット範囲を見せるための正当な要求なので
-        // 末尾だけ可視でも先頭側が画面外でありうる。常に super に渡す。
-        if range.length == 0, isLocationAlreadyVisible(range.location) {
+        if isRedundantVisibilityRequest(range) {
             return
         }
 
@@ -650,6 +761,13 @@ class JeditTextView: NSTextView {
         }
         let selection = selectedRange()
         if selection.length == 0, isLocationAlreadyVisible(selection.location) {
+            return false
+        }
+        // IME 変換中は文節の選択で selection.length > 0 になり、上のキャレット判定が
+        // 働かなくなる。変換地点が見えているなら、これも見せ直す必要のない自動補正
+        // とみなして抑制する。
+        if !isVerticalTextLayout,
+           hasMarkedText(), isLocationAlreadyVisible(selection.location) {
             return false
         }
         return super.scrollToVisible(rect)
