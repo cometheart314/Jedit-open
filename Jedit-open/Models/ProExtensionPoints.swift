@@ -44,6 +44,11 @@ protocol EditorFeatureProvider {
     func applicationDidFinishLaunching()
     /// 追加のツールバー項目識別子
     func additionalToolbarItemIdentifiers() -> [NSToolbarItem.Identifier]
+    /// additionalToolbarItemIdentifiers() で返した識別子のツールバー項目を生成する。
+    /// ツールバーはウィンドウごとに作られるため、項目もウィンドウごとに 1 つ生成する。
+    /// 担当しない識別子には nil を返す。既定は nil。
+    func makeToolbarItem(for itemIdentifier: NSToolbarItem.Identifier,
+                         in windowController: EditorWindowController) -> NSToolbarItem?
     /// 追加のメニュー項目
     func additionalMenuItems(for menu: NSMenu) -> [NSMenuItem]
     /// 追加の設定ペイン
@@ -62,6 +67,10 @@ protocol EditorFeatureProvider {
 }
 
 extension EditorFeatureProvider {
+    func makeToolbarItem(for itemIdentifier: NSToolbarItem.Identifier,
+                         in windowController: EditorWindowController) -> NSToolbarItem? {
+        return nil
+    }
     func handleTextViewKeyDown(_ event: NSEvent, in textView: NSTextView) -> Bool {
         return false
     }

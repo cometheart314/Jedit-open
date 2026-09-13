@@ -883,7 +883,9 @@ extension EditorWindowController {
             .first(where: { $0.identifier == itemIdentifier.rawValue }) {
             return createSidebarPaneToolbarItem(for: provider, identifier: itemIdentifier)
         }
-        return nil
+        // Pro 版が追加したツールバー項目
+        return FeatureProviderRegistry.shared.editorProvider?
+            .makeToolbarItem(for: itemIdentifier, in: self)
     }
 
     /// SidebarPaneProvider 用のツールバー項目を生成する。
@@ -919,6 +921,9 @@ extension EditorWindowController {
         ]
         for provider in FeatureProviderRegistry.shared.sidebarPaneProviders {
             ids.append(NSToolbarItem.Identifier(provider.identifier))
+        }
+        if let editorProvider = FeatureProviderRegistry.shared.editorProvider {
+            ids.append(contentsOf: editorProvider.additionalToolbarItemIdentifiers())
         }
         return ids
     }
