@@ -642,14 +642,74 @@ class JeditTextView: NSTextView {
     /// しない、という症状になっていた (実測: 可視範囲が言う端まで 14pt の余裕があるのに
     /// 実際には隠れている = ルーラーの厚みぶん)。
     ///
-    /// 厚みがどの辺に効くかは書字方向と AppKit の内部事情で変わるため、方向を決め打ちせず
-    /// 四辺すべてを縮める。判定が厳しくなる方向なので、取りこぼして隠れたままになるより安全。
+    /// 横書きはルーラーが上端に出るので、上端 (flipped 座標の minY 側) だけを縮める。
+    /// AppKit 自身もこの帯を除いて見せる (実測: visibleRect 2016..2533 / ルーラー 29pt で
+    /// AppKit の見せる矩形が y=2045.5 から始まる)。以前は横書きも四辺を縮めていたため、
+    /// 行頭のキャレット (x=5) が常に「見えていない」と判定され、勝手スクロールの
+    /// ガードがほとんど効いていなかった。
+    ///
+    /// 縦書きは厚みがどの辺に効くかが書字方向と AppKit の内部事情で変わるため、方向を
+    /// 決め打ちせず四辺すべてを縮める。判定が厳しくなる方向なので、取りこぼして隠れたまま
+    /// になるより安全。
     private var visibleContentRect: NSRect {
         let rect = visibleRect
         guard let scrollView = enclosingScrollView, scrollView.rulersVisible else { return rect }
         let ruler = isVerticalTextLayout ? scrollView.verticalRulerView : scrollView.horizontalRulerView
         guard let thickness = ruler?.requiredThickness, thickness > 0 else { return rect }
-        return rect.insetBy(dx: thickness, dy: thickness)
+        if isVerticalTextLayout {
+            return rect.insetBy(dx: thickness, dy: thickness)
+        }
+        var content = rect
+        content.origin.y += thickness
+        content.size.height = max(0, content.height - thickness)
+        return content
+    }
+
+    /// キャレットより前のレイアウトが確定しているか。
+    ///
+    /// 横書きは非連続レイアウトで、未レイアウトの部分の高さを推定値で埋めている。
+    /// AppKit がテキストビューの寸法を測り直している最中は、キャレットより前が
+    /// 推定値に戻っていることがあり、そのときのキャレット位置は当てにならない
+    /// (実測: 本当は y=2349 のキャレットが y=475 と出る)。これを信じて
+    /// 「キャレットが見えていない」とスクロールを通すと、画面が一瞬ずれる。
+    private func isCaretPositionReliable(_ location: Int) -> Bool {
+        guard let layoutManager = layoutManager else { return false }
+        guard layoutManager.allowsNonContiguousLayout else { return true }
+        return layoutManager.firstUnlaidCharacterIndex() >= location
+    }
+
+    /// 入力中のキャレットが可視領域の端から 1 行ぶんだけはみ出したとき、はみ出したぶんだけ
+    /// スクロールする。スクロールしたら true。
+    ///
+    /// AppKit の scrollRangeToVisible は、キャレットが少しでも見えなくなるとキャレットを
+    /// 画面の中央に置く (素の NSTextView でも同じ。最下行で改行すると半ページ飛ぶ)。
+    /// 下端に数ポイント隠れただけでも半ページ飛ぶため、入力中は勝手にスクロールして
+    /// 入力位置を見失ったように見えていた。入力による追従は 1 行ずつで足りるので、端に
+    /// 接しているときだけ最小限のスクロールにする。離れた場所へのジャンプ (検索・
+    /// ブックマーク等) や横方向のはみ出しは、従来どおり AppKit に任せる。
+    private func scrollCaretMinimallyIfNearEdge(_ location: Int) -> Bool {
+        guard !isVerticalTextLayout,
+              let caret = caretRect(at: location),
+              let scrollView = enclosingScrollView else { return false }
+        let clipView = scrollView.contentView
+        let content = visibleContentRect
+        guard caret.minX >= content.minX - 2, caret.maxX <= content.maxX + 2 else { return false }
+
+        let slack = max(caret.height, 1)
+        let dy: CGFloat
+        if caret.maxY > content.maxY, caret.minY <= content.maxY + slack {
+            dy = caret.maxY - content.maxY
+        } else if caret.minY < content.minY, caret.maxY >= content.minY - slack {
+            dy = caret.minY - content.minY
+        } else {
+            return false
+        }
+
+        var bounds = clipView.bounds
+        bounds.origin.y += dy
+        clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
+        scrollView.reflectScrolledClipView(clipView)
+        return true
     }
 
     /// 指定位置のキャレット矩形 (テキストビュー座標系)。面積を持たないときは nil。
@@ -719,8 +779,10 @@ class JeditTextView: NSTextView {
     /// 画面外へ押し出されていた。scrollPoint: は他の 2 つとは別のメソッドなので、
     /// あちらのガードでは止められない。
     ///
-    /// Jedit 自身はこのメソッドを呼んでいないため、ここで抑制して困るのは AppKit の
-    /// 自動補正だけ。キャレットが画面外にあるときは通すので、カーソル追従は保たれる。
+    /// Jedit 自身はこのメソッドを呼んでいないが、AppKit の `scrollPageDown:` /
+    /// `scrollLineDown:` 等 (Page Down キーなど) もこの経路を使う (実測)。これらは
+    /// isPerformingScrollCommand で素通しにし、それ以外の AppKit の自動補正だけを抑制する。
+    /// キャレットが画面外にあるときは通すので、カーソル追従は保たれる。
     override func scroll(_ point: NSPoint) {
         // 縦書きは対象外。座標系の都合で可視判定が当てにならず、カーソル追従まで
         // 止めてしまう (isLocationAlreadyVisible のコメント参照)。
@@ -729,14 +791,43 @@ class JeditTextView: NSTextView {
             super.scroll(point)
             return
         }
-        // 正当な scrollRangeToVisible の内部処理由来は通す。
-        if isInsideScrollRangeToVisible {
+        // 正当な scrollRangeToVisible の内部処理由来と、ユーザーのスクロール操作は通す。
+        if isInsideScrollRangeToVisible || isPerformingScrollCommand {
             super.scroll(point)
             return
         }
         if suppressScrollRangeToVisible { return }
-        if isLocationAlreadyVisible(selectedRange().location) { return }
+        let location = selectedRange().location
+        if isLocationAlreadyVisible(location) { return }
+        // 寸法の測り直し中はキャレット位置が推定値に戻っていることがあり、
+        // 「見えていない」という判定そのものが当てにならない (isCaretPositionReliable 参照)。
+        if !isCaretPositionReliable(location) { return }
         super.scroll(point)
+    }
+
+    /// `scrollPageDown:` 等のユーザーのスクロール操作を実行中か。
+    private var isPerformingScrollCommand = false
+
+    private func performScrollCommand(_ body: () -> Void) {
+        isPerformingScrollCommand = true
+        defer { isPerformingScrollCommand = false }
+        body()
+    }
+
+    override func scrollPageDown(_ sender: Any?) {
+        performScrollCommand { super.scrollPageDown(sender) }
+    }
+
+    override func scrollPageUp(_ sender: Any?) {
+        performScrollCommand { super.scrollPageUp(sender) }
+    }
+
+    override func scrollLineDown(_ sender: Any?) {
+        performScrollCommand { super.scrollLineDown(sender) }
+    }
+
+    override func scrollLineUp(_ sender: Any?) {
+        performScrollCommand { super.scrollLineUp(sender) }
     }
 
     override func scrollRangeToVisible(_ range: NSRange) {
@@ -747,6 +838,13 @@ class JeditTextView: NSTextView {
         if isInsideScrollRangeToVisible { return }
 
         if isRedundantVisibilityRequest(range) {
+            return
+        }
+
+        // 入力中のキャレットが端から少しはみ出しただけなら、AppKit に中央へ
+        // 寄せさせず、はみ出したぶんだけスクロールする
+        if range.length == 0, range == selectedRange(),
+           scrollCaretMinimallyIfNearEdge(range.location) {
             return
         }
 
@@ -1350,13 +1448,23 @@ class JeditTextView: NSTextView {
         // 数十 ms 単位になり、レイアウト中に何度も呼ばれると致命的に効いてくる。
         guard isRulerVisible || usesInspectorBar else { return }
 
+        // プレーンテキストの場合はルーラーのアクセサリビューを取り付けさせない。
+        // super が付けてから外すと、そのたびにスクロールビューが tile し直して
+        // レイアウトが捨てられることがある (LabeledRulerView.suppressesAccessoryView 参照)。
+        let isPlainDocument = (window.windowController as? EditorWindowController)?
+            .textDocument?.documentType == .plain
+        if let scrollView = enclosingScrollView {
+            for ruler in [scrollView.horizontalRulerView, scrollView.verticalRulerView] {
+                (ruler as? LabeledRulerView)?.suppressesAccessoryView = isPlainDocument
+            }
+        }
+
         super.updateRuler()
 
-        // プレーンテキストの場合はルーラーのアクセサリビューを非表示にする
+        // LabeledRulerView 以外のルーラーが付いている場合の保険として、
+        // プレーンテキストならアクセサリビューを外す
         // ウィンドウが表示中かつウィンドウコントローラーにアクセス可能な場合のみ
-        if window.isVisible,
-           let windowController = window.windowController as? EditorWindowController,
-           windowController.textDocument?.documentType == .plain {
+        if window.isVisible, isPlainDocument {
             if let scrollView = enclosingScrollView {
                 if let horizontalRuler = scrollView.horizontalRulerView,
                    horizontalRuler.accessoryView != nil {

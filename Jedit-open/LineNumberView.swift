@@ -470,7 +470,16 @@ class LineNumberView: NSView {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: scaledFontSize)
         ]
-        let numberString = "\(maxLineNumber)"
+        // 幅は最大行番号そのものではなく、同じ桁数の最も幅の広い数字で測る。システムフォントの数字は
+        // 字幅が一定でない ("1" が細い) ため、段落数が 472→468 と変わっただけでガター幅が
+        // 変わってしまう。ガター幅が変わると本文の幅 → テキストコンテナの幅が変わり、全文の
+        // レイアウトが捨てられて推定値の高さに戻り、入力中に画面が大きくスクロールしていた
+        // (数行を選択して日本語で置き換えたときに再現)。桁が増減したときだけ幅を変える。
+        let widestDigit = (0...9).map(String.init).max { a, b in
+            (a as NSString).size(withAttributes: attributes).width
+                < (b as NSString).size(withAttributes: attributes).width
+        } ?? "8"
+        let numberString = String(repeating: widestDigit, count: String(max(maxLineNumber, 1)).count)
 
         if isVerticalLayout {
             // 縦書き時は高さを計算（上に配置）

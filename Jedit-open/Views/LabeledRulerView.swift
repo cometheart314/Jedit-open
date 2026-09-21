@@ -66,6 +66,42 @@ class LabeledRulerView: NSRulerView {
     /// キャレットスリットの色
     var caretSlitColor: NSColor = NSColor.systemRed.withAlphaComponent(0.8)
 
+    /// アクセサリビュー (段落スタイルの操作 UI) を受け付けないか。プレーンテキストで true。
+    ///
+    /// NSTextView の updateRuler は打鍵のたびにアクセサリビューを取り付け、その厚み
+    /// (実測 29→59pt) を確保する。以前は直後に JeditTextView.updateRuler で外していたが、
+    /// 付け外しのたびにスクロールビューが tile し直し、クリップビューの幅が一時的に
+    /// 揺れる (実測 754↔756)。幅が変わるとテキストコンテナの幅が設定し直され、全文の
+    /// レイアウトが捨てられて推定値の高さに戻り、入力位置を見失うほどスクロールしていた。
+    /// 取り付けそのものをここで断ち、厚みを動かさないようにする。
+    var suppressesAccessoryView = false {
+        didSet {
+            guard suppressesAccessoryView, !oldValue else { return }
+            if super.accessoryView != nil { super.accessoryView = nil }
+            if super.reservedThicknessForAccessoryView != 0 { super.reservedThicknessForAccessoryView = 0 }
+        }
+    }
+
+    override var accessoryView: NSView? {
+        get { super.accessoryView }
+        set {
+            if suppressesAccessoryView {
+                if super.accessoryView != nil { super.accessoryView = nil }
+                return
+            }
+            super.accessoryView = newValue
+        }
+    }
+
+    override var reservedThicknessForAccessoryView: CGFloat {
+        get { super.reservedThicknessForAccessoryView }
+        set {
+            let value = suppressesAccessoryView ? 0 : newValue
+            guard value != super.reservedThicknessForAccessoryView else { return }
+            super.reservedThicknessForAccessoryView = value
+        }
+    }
+
     override var isFlipped: Bool {
         return true  // 上から下への座標系を使用
     }
