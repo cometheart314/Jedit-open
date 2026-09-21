@@ -434,14 +434,8 @@ extension EditorWindowController {
         let isPlainTextNewPage = textDocument?.documentType == .plain
         textView.isRichText = !isPlainTextNewPage
         textView.importsGraphics = !isPlainTextNewPage
-        // ダークモード対応（プレーンテキストのみ）
-        // リッチテキストは白背景固定（文字色はユーザー設定を保持）
-        if isPlainTextNewPage {
-            textView.backgroundColor = .textBackgroundColor
-            textView.textColor = .textColor
-        } else {
-            textView.backgroundColor = .white
-        }
+        // 書類の色設定（背景色・キャレット・選択色）を反映
+        applyDocumentColors(toNewPageTextView: textView)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.usesInspectorBar = isInspectorBarVisible

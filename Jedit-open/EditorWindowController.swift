@@ -1253,6 +1253,36 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         }
     }
 
+    /// ページモードで新しく作るテキストビューに書類の色設定を反映する
+    ///
+    /// ページはレイアウトの進行に応じてあとから追加されるため (addPage)、
+    /// applyColorsToTextViews を呼んだ時点で存在しないページには色が効かない。
+    /// 作成時に白で固定すると、カスタム背景色の書類を開いたときにマージン
+    /// (MultiplePageView は presetData から描画) だけ色が付き、本文が白になる。
+    func applyDocumentColors(toNewPageTextView textView: NSTextView) {
+        let isPlainText = textDocument?.documentType == .plain
+        guard let colors = textDocument?.presetData?.fontAndColors.colors else {
+            // ダークモード対応（プレーンテキストのみ）
+            // リッチテキストは白背景固定（文字色はユーザー設定を保持）
+            if isPlainText {
+                textView.backgroundColor = .textBackgroundColor
+                textView.textColor = .textColor
+            } else {
+                textView.backgroundColor = .white
+            }
+            return
+        }
+        textView.backgroundColor = colors.background.nsColor
+        textView.insertionPointColor = colors.caret.nsColor
+        var selectedAttributes = textView.selectedTextAttributes
+        selectedAttributes[.backgroundColor] = colors.highlight.nsColor
+        textView.selectedTextAttributes = selectedAttributes
+        // リッチテキストでは既存の色属性を保持するため、textColorは設定しない
+        if isPlainText {
+            textView.textColor = colors.character.nsColor
+        }
+    }
+
     /// 色設定をテキストビューに適用
     func applyColorsToTextViews(_ colors: NewDocData.FontAndColorsData.Colors) {
         let isPlainText = textDocument?.documentType == .plain
@@ -2594,14 +2624,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             let isPlainTextPage = textDocument?.documentType == .plain
             textView.isRichText = !isPlainTextPage
             textView.importsGraphics = !isPlainTextPage
-            // ダークモード対応（プレーンテキストのみ）
-            // リッチテキストは白背景固定（文字色はユーザー設定を保持）
-            if isPlainTextPage {
-                textView.backgroundColor = .textBackgroundColor
-                textView.textColor = .textColor
-            } else {
-                textView.backgroundColor = .white
-            }
+            // 書類の色設定（背景色・キャレット・選択色）を反映
+            applyDocumentColors(toNewPageTextView: textView)
             textView.minSize = NSSize(width: 0, height: 0)
             textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             // setLayoutOrientation 前に true にすると、AppKit が横書きコンテキストで
