@@ -45,11 +45,11 @@ extension JeditTextView {
         let range = selectedRange()
         guard range.length > 0 else { return false }
         let text = textStorage.string as NSString
-        let lineRange = text.lineRange(for: range)
         // 選択範囲内に改行が含まれていれば複数行
+        // (行の一部だけの選択は 1 行扱い。タブで選択範囲を置き換える)
         let selectedText = text.substring(with: range)
         return selectedText.contains("\n") || selectedText.contains("\r")
-            || lineRange.length > range.length
+            || selectedText.contains("\u{2028}") || selectedText.contains("\u{2029}")
     }
 
     /// タブキーが押されたときの処理
