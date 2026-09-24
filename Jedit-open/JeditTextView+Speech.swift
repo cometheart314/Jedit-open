@@ -405,7 +405,12 @@ extension JeditTextView {
                                             forCharacterRange: docRange)
         speechHighlightedRange = docRange
 
-        self.scrollRangeToVisible(docRange)
+        // 選択は動かさずに読み上げ位置だけ追従させるため revealRange を使う。
+        // scrollRangeToVisible のままだと「選択範囲と一致しない length > 0」として
+        // 自動補正扱いで捨てられ、追従しない。
+        // minimally: 足りないぶんだけ動かす。AppKit 任せだと 1 行はみ出しただけで
+        // 半ページ飛び、読み上げ位置を見失う。
+        self.revealRange(docRange, minimally: true)
     }
 
     // MARK: - External Speech Engine (Pro) Hooks

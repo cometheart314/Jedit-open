@@ -316,7 +316,9 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         let length = textView.textStorage?.length ?? 0
         guard let currentRange = currentResult.currentRange,
               currentRange.location + currentRange.length <= length else { return }
-        textView.scrollRangeToVisible(currentRange)
+        // 選択を変えずに表示だけ戻すので、明示的な可視化要求として投げる
+        // (通常の scrollRangeToVisible では自動補正扱いで捨てられる)
+        textView.jeditRevealRange(currentRange)
         textView.showFindIndicator(for: currentRange)
     }
 

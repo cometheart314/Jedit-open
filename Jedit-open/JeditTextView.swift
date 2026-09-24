@@ -756,6 +756,10 @@ class JeditTextView: NSTextView {
     /// その位置が既に見えているなら見せ直す必要はない。
     private func isRedundantVisibilityRequest(_ range: NSRange) -> Bool {
         guard range.location != NSNotFound else { return false }
+        // アプリ側が revealRange(_:) で明示的に頼んだ可視化は常に通す。
+        // 下の「選択範囲と一致しない length > 0 は捨てる」判定は AppKit の自動補正を
+        // 見分けるためのもので、選択を動かさずに表示だけ動かしたい呼び出しには効かない。
+        if isPerformingExplicitReveal { return false }
         if range.length == 0 {
             return isLocationAlreadyVisible(range.location)
         }
@@ -828,6 +832,72 @@ class JeditTextView: NSTextView {
 
     override func scrollLineUp(_ sender: Any?) {
         performScrollCommand { super.scrollLineUp(sender) }
+    }
+
+    /// 指定範囲が可視領域からはみ出したぶんだけスクロールする。
+    /// スクロールした / もともと見えていた場合は true、扱えない場合は false。
+    ///
+    /// AppKit の `scrollRangeToVisible` は対象が少しでも隠れると画面中央へ寄せるため、
+    /// 読み上げのように少しずつ進む追従では 1 行ぶんはみ出しただけで半ページ飛び、
+    /// 読み上げ位置を見失う。ここでは足りないぶんだけ動かす。
+    ///
+    /// 範囲が表示領域より高いときは先頭を上端に合わせる (末尾に合わせると読み始めが
+    /// 画面外になる)。縦書きは座標系の都合で扱えないので false を返し、従来どおり
+    /// AppKit に任せる。
+    private func scrollRangeMinimally(_ range: NSRange) -> Bool {
+        guard !isVerticalTextLayout,
+              let layoutManager = layoutManager,
+              let textContainer = textContainer,
+              let scrollView = enclosingScrollView else { return false }
+
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: range,
+                                                  actualCharacterRange: nil)
+        var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+        guard rect.height > 0 else { return false }
+        rect = rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+
+        let content = visibleContentRect
+        let dy: CGFloat
+        if rect.height >= content.height {
+            dy = rect.minY - content.minY
+        } else if rect.maxY > content.maxY {
+            dy = rect.maxY - content.maxY
+        } else if rect.minY < content.minY {
+            dy = rect.minY - content.minY
+        } else {
+            return true  // 既に全体が見えている
+        }
+        guard abs(dy) > 0.5 else { return true }
+
+        let clipView = scrollView.contentView
+        var bounds = clipView.bounds
+        bounds.origin.y += dy
+        clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
+        scrollView.reflectScrolledClipView(clipView)
+        return true
+    }
+
+    /// アプリ側が意図して出した可視化要求を処理中か。
+    private var isPerformingExplicitReveal = false
+
+    /// 「この範囲を見せたい」とアプリ側から明示的に頼むときの入口。
+    ///
+    /// `scrollRangeToVisible` は AppKit もテキストビューのリサイズに付随して呼んでくる
+    /// ため、選択範囲と一致しない length > 0 の要求は自動補正とみなして捨てている
+    /// (isRedundantVisibilityRequest 参照)。したがって **選択を動かさずに表示だけ
+    /// 動かしたい呼び出しは、そのままでは無視される**。
+    ///
+    /// スマートインデックスのジャンプ、読み上げ位置の追従、検索ヒットの表示復帰の
+    /// ように、選択を変えずに (あるいは選択より広い範囲を) 見せたいときは必ず
+    /// こちらを使うこと。
+    /// - Parameter minimally: true のとき、はみ出したぶんだけスクロールする
+    ///   (AppKit の「中央へ寄せる」動作を使わない)。読み上げの追従のように、
+    ///   少しずつ進む可視化で位置を見失わせたくない場合に使う。
+    func revealRange(_ range: NSRange, minimally: Bool = false) {
+        if minimally, scrollRangeMinimally(range) { return }
+        isPerformingExplicitReveal = true
+        defer { isPerformingExplicitReveal = false }
+        scrollRangeToVisible(range)
     }
 
     override func scrollRangeToVisible(_ range: NSRange) {
@@ -1796,5 +1866,22 @@ extension NSTextStorage {
             }
         }
         return nil
+    }
+}
+
+// MARK: - 明示的な可視化 (NSTextView 型の呼び出し側向け)
+
+extension NSTextView {
+    /// JeditTextView なら `revealRange(_:)`、それ以外は従来どおり
+    /// `scrollRangeToVisible(_:)` を呼ぶ。
+    ///
+    /// 呼び出し側の変数型が NSTextView のときに使う。意図と注意点は
+    /// `JeditTextView.revealRange(_:)` のコメントを参照。
+    func jeditRevealRange(_ range: NSRange) {
+        if let jedit = self as? JeditTextView {
+            jedit.revealRange(range)
+        } else {
+            scrollRangeToVisible(range)
+        }
     }
 }
