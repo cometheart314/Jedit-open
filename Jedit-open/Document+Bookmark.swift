@@ -45,7 +45,7 @@ extension NSAttributedString.Key {
 /// 両者は別物として区別しなければならない:
 /// - アンカー: ブックマークの位置そのもの。メモリ上は `.anchor` 属性。RTF はカスタム属性を
 ///   落とすため、保存時のみ一時的に `.link` (`JEDITANCHOR:`) へ変換して書き出す
-///   (convertAnchorsToLinksForSave)。読み込み後は presetData から `.anchor` を復元し、
+///   (convertAnchorsToLinksForSave(in:))。読み込み後は presetData から `.anchor` を復元し、
 ///   残った `JEDITANCHOR:` リンクは removeAllAnchorLinkAttributes で除去する。
 /// - 書類内リンク: ブックマークパネルから本文へドロップした参照。ユーザーが意図して
 ///   埋め込んだ本物の `.link` であり、保存・読み込みを通じて保持されなければならない。
@@ -354,46 +354,30 @@ extension Document {
         }
     }
 
-    /// RTF 保存前にアンカー属性をリンク属性に変換する。
-    /// 保存後は restoreAnchorsAfterSave(_:) で元に戻す。
-    /// - Returns: 復元用のデータ。
-    func convertAnchorsToLinksForSave() -> [(range: NSRange, uuid: String, originalLink: Any?)] {
-        let fullRange = NSRange(location: 0, length: textStorage.length)
-        var anchorData: [(range: NSRange, uuid: String, originalLink: Any?)] = []
+    /// RTF 書き出し用に、アンカー属性をリンク属性へ変換する。
+    ///
+    /// - Important: 表示中の textStorage ではなく、必ず書き出し用のクローンを渡すこと。
+    ///   以前は生の textStorage を書き換えて保存後に戻していたが、属性の変更が
+    ///   layoutManager に伝わって保存のたびに表示位置が飛んでいた
+    ///   (理由は Document.makeStorageForSave() のコメント参照)。
+    func convertAnchorsToLinksForSave(in storage: NSMutableAttributedString) {
+        let fullRange = NSRange(location: 0, length: storage.length)
+        var anchorRanges: [(range: NSRange, uuid: String)] = []
 
-        textStorage.enumerateAttribute(.anchor, in: fullRange, options: []) { value, attrRange, _ in
+        storage.enumerateAttribute(.anchor, in: fullRange, options: []) { value, attrRange, _ in
             if let uuid = value as? String {
-                let originalLink = textStorage.attribute(.link, at: attrRange.location, effectiveRange: nil)
-                anchorData.append((attrRange, uuid, originalLink))
+                anchorRanges.append((attrRange, uuid))
             }
         }
 
-        guard !anchorData.isEmpty else { return [] }
+        guard !anchorRanges.isEmpty else { return }
 
-        textStorage.beginEditing()
-        for (range, uuid, _) in anchorData {
-            textStorage.removeAttribute(.anchor, range: range)
-            textStorage.addAttribute(.link, value: uuid, range: range)
+        storage.beginEditing()
+        for (range, uuid) in anchorRanges {
+            storage.removeAttribute(.anchor, range: range)
+            storage.addAttribute(.link, value: uuid, range: range)
         }
-        textStorage.endEditing()
-
-        return anchorData
-    }
-
-    /// RTF 保存後にリンク属性をアンカー属性に復元する。
-    /// - Parameter savedData: convertAnchorsToLinksForSave() で返されたデータ。
-    func restoreAnchorsAfterSave(_ savedData: [(range: NSRange, uuid: String, originalLink: Any?)]) {
-        guard !savedData.isEmpty else { return }
-
-        textStorage.beginEditing()
-        for (range, uuid, originalLink) in savedData {
-            textStorage.removeAttribute(.link, range: range)
-            textStorage.addAttribute(.anchor, value: uuid, range: range)
-            if let originalLink = originalLink {
-                textStorage.addAttribute(.link, value: originalLink, range: range)
-            }
-        }
-        textStorage.endEditing()
+        storage.endEditing()
     }
 
     // MARK: - Bookmark Restoration (Load)

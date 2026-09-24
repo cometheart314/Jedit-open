@@ -160,8 +160,6 @@ extension Document {
 
         if shouldSaveAsRTFD {
             // RTFDはFileWrapperとして書き出す
-            let range = NSRange(location: 0, length: textStorage.length)
-
             // Document properties を document attributes に設定
             var documentAttributes: [NSAttributedString.DocumentAttributeKey: Any] = [:]
             if let properties = presetData?.properties {
@@ -192,33 +190,14 @@ extension Document {
             // ビュー・ページ設定を document attributes に設定
             setViewAndPageLayoutDocumentAttributes(&documentAttributes)
 
-            // リスト行のマーカー属性を正規化（RTFD エンコード前に必要）
-            normalizeListMarkerAttributes()
-
-            // RTFD 保存前にアンカー属性をリンク属性に変換
-            let savedAnchorData = convertAnchorsToLinksForSave()
-
-            #if JEDIT_PRO
-            // ルビ・傍点属性を青空文庫記法に展開してから RTFD 化する (クローンに対して展開)。
-            // 順序: 傍点 → ルビ (ルビの《》が対象と傍点注記の間に正しく入る)
-            let storageForSave = NSMutableAttributedString(attributedString: textStorage)
-            AozoraBoutenParser.embedAnnotationsAsAozora(in: storageForSave)
-            AozoraRubyParser.embedAnnotationsAsAozora(in: storageForSave)
+            // 書き出し用の加工はすべてクローンに対して行う (makeStorageForSave 参照)
+            let storageForSave = makeStorageForSave()
             let saveRange = NSRange(location: 0, length: storageForSave.length)
-            let fileWrapperOpt = storageForSave.rtfdFileWrapper(from: saveRange, documentAttributes: documentAttributes)
-            #else
-            let fileWrapperOpt = textStorage.rtfdFileWrapper(from: range, documentAttributes: documentAttributes)
-            #endif
-            guard let fileWrapper = fileWrapperOpt else {
-                // エラー時も復元
-                restoreAnchorsAfterSave(savedAnchorData)
+            guard let fileWrapper = storageForSave.rtfdFileWrapper(from: saveRange, documentAttributes: documentAttributes) else {
                 throw NSError(domain: NSOSStatusErrorDomain, code: unimpErr, userInfo: [
                     NSLocalizedDescriptionKey: "Could not create RTFD file wrapper"
                 ])
             }
-
-            // 保存後にリンク属性をアンカー属性に復元
-            restoreAnchorsAfterSave(savedAnchorData)
 
             // 画像のbounds情報をメタデータとして保存
             let boundsMetadata = collectAttachmentBoundsMetadata()
@@ -317,6 +296,37 @@ extension Document {
         return accessedURLs
     }
 
+    // MARK: - Storage for Save
+
+    /// RTF/RTFD 書き出し用の attributed string を作る。
+    ///
+    /// 重要: 書き出しのための加工で「表示中の textStorage」を絶対に触らないこと。
+    /// 以前はリストマーカーの正規化とアンカー→リンク変換を生の textStorage に対して
+    /// 行い、書き出し後に元へ戻していた。属性の変更は layoutManager に伝わるため、
+    /// 横書き (= 非連続レイアウト) ではキャレットより前のレイアウトが破棄されて推定値に
+    /// 戻り、保存のたびに表示が書類の前方へ飛んでいた (実測: リスト段落を含む書類で
+    /// キャレット位置が 344pt 上へ移動。書類が大きいほどずれが大きく、全文がレイアウト
+    /// 済みになる小さな書類では起きないため「一定の文字数を超えると発生する」ように見える)。
+    /// クローンには layoutManager が付いていないので、何をしても表示は動かない。
+    func makeStorageForSave() -> NSMutableAttributedString {
+        let storageForSave = NSMutableAttributedString(attributedString: textStorage)
+
+        // リスト行のマーカー属性を正規化 (RTF エンコード前に必要)
+        normalizeListMarkerAttributes(in: storageForSave)
+
+        // アンカー属性をリンク属性に変換 (RTF にはカスタム属性が保存されないため)
+        convertAnchorsToLinksForSave(in: storageForSave)
+
+        #if JEDIT_PRO
+        // ルビ・傍点属性を青空文庫記法に展開する。
+        // 順序: 傍点 → ルビ (ルビの《》が対象と傍点注記の間に正しく入る)
+        AozoraBoutenParser.embedAnnotationsAsAozora(in: storageForSave)
+        AozoraRubyParser.embedAnnotationsAsAozora(in: storageForSave)
+        #endif
+
+        return storageForSave
+    }
+
     // MARK: - List Marker Attribute Normalization
 
     /// RTF/RTFD 保存前にリスト行のマーカー属性を正規化する
@@ -329,7 +339,10 @@ extension Document {
     ///
     /// この問題を回避するため、保存前にマーカー部分 (`\t•\t`) の属性をマーカー直後のテキストの
     /// 属性に統一する。
-    func normalizeListMarkerAttributes() {
+    ///
+    /// - Important: 表示中の textStorage ではなく、必ず書き出し用のクローンを渡すこと
+    ///   (理由は makeStorageForSave() のコメント参照)。
+    func normalizeListMarkerAttributes(in textStorage: NSMutableAttributedString) {
         guard textStorage.length > 0 else { return }
 
         let nsString = textStorage.string as NSString
@@ -356,7 +369,7 @@ extension Document {
                         // マーカー後にテキストがある場合のみ処理
                         if textStart < NSMaxRange(paragraphRange) {
                             let markerRange = NSRange(location: paragraphRange.location, length: markerLength)
-                            var textAttrs = textStorage.attributes(at: UInt(textStart), effectiveRange: nil)
+                            var textAttrs = textStorage.attributes(at: textStart, effectiveRange: nil)
                             #if JEDIT_PRO
                             // 本文先頭にルビ・傍点が付いている場合、それをリストマーカー
                             // (\t•\t) へコピーするとマーカーにもルビが描かれ、保存時には
@@ -570,7 +583,6 @@ extension Document {
             return try dataForPlainText()
         } else {
             // RTFまたはRTFDの場合はNSAttributedStringを使用
-            let range = NSRange(location: 0, length: textStorage.length)
             var options: [NSAttributedString.DocumentAttributeKey: Any] = [
                 .documentType: docType
             ]
@@ -605,31 +617,13 @@ extension Document {
             // ビュー・ページ設定を document attributes に設定
             setViewAndPageLayoutDocumentAttributes(&options)
 
-            // リスト行のマーカー属性を正規化（RTF エンコード前に必要）
-            normalizeListMarkerAttributes()
-
-            // RTF 保存前にアンカー属性をリンク属性に変換（RTF にはカスタム属性が保存されないため）
-            let savedAnchorData = convertAnchorsToLinksForSave()
+            // 書き出し用の加工はすべてクローンに対して行う (makeStorageForSave 参照)
+            let storageForSave = makeStorageForSave()
+            let saveRange = NSRange(location: 0, length: storageForSave.length)
 
             do {
-                #if JEDIT_PRO
-                // ルビ・傍点属性を青空文庫記法に展開してから RTF/RTFD 化する。
-                // 元の textStorage は変更しない (クローンに対して展開)。
-                // 順序: 傍点 → ルビ (ルビの《》が対象と傍点注記の間に正しく入る)
-                let storageForSave = NSMutableAttributedString(attributedString: textStorage)
-                AozoraBoutenParser.embedAnnotationsAsAozora(in: storageForSave)
-                AozoraRubyParser.embedAnnotationsAsAozora(in: storageForSave)
-                let saveRange = NSRange(location: 0, length: storageForSave.length)
-                let data = try storageForSave.data(from: saveRange, documentAttributes: options)
-                #else
-                let data = try textStorage.data(from: range, documentAttributes: options)
-                #endif
-                // 保存後にリンク属性をアンカー属性に復元
-                restoreAnchorsAfterSave(savedAnchorData)
-                return data
+                return try storageForSave.data(from: saveRange, documentAttributes: options)
             } catch {
-                // エラー時も復元
-                restoreAnchorsAfterSave(savedAnchorData)
                 throw NSError(domain: NSOSStatusErrorDomain, code: unimpErr, userInfo: [
                     NSLocalizedDescriptionKey: "Could not write \(docType == .rtf ? "RTF" : "RTFD") document: \(error.localizedDescription)"
                 ])
