@@ -76,6 +76,11 @@ extension UserDefaults {
         // Save As
         static let useSaveAs = "useSaveAs"
 
+        // 自動保存
+        /// 入力中の定期自動保存を行わない。
+        /// 書類を閉じるとき・アプリを終了するときの自動保存は従来どおり行われる。
+        static let disableAutosaveWhileTyping = "disableAutosaveWhileTyping"
+
         /// 文末の余白 (書類末尾の先までスクロールできる量)。
         /// 表示領域に対する割合 (0.0 = なし / 0.25 = 1/4 ページ / 0.5 = 1/2 ページ)。
         static let marginForDocumentEnd = "marginForDocumentEnd"
@@ -159,6 +164,8 @@ extension UserDefaults {
             Keys.openMarkdownAsPlainText: false,
             // Save As
             Keys.useSaveAs: false,
+            // 自動保存
+            Keys.disableAutosaveWhileTyping: false,
             // 文末の余白
             Keys.marginForDocumentEnd: 0.0,
             // Line Cursor

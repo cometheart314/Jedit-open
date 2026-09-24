@@ -18,6 +18,8 @@
                 <outlet property="endMarginPopupButton" destination="pop-endmargin-001" id="out-endmargin-001"/>
                 <outlet property="openMarkdownAsPlainTextCheckBox" destination="chk-md-plain-001" id="out-md-plain-001"/>
                 <outlet property="useSaveAsCheckBox" destination="chk-saveas-001" id="out-saveas-001"/>
+                <outlet property="disableAutosaveWhileTypingCheckBox" destination="chk-no-autosave-001" id="out-no-autosave-001"/>
+                <outlet property="disableAutosaveWhileTypingNoteLabel" destination="lbl-no-autosave-001" id="out-lbl-no-autosave-001"/>
                 <outlet property="lineCursorCheckBox" destination="chk-linecur-001" id="out-linecur-001"/>
                 <outlet property="lineCursorColorPopupButton" destination="pop-linecur-color" id="out-linecur-color-pop"/>
                 <outlet property="lineCursorColorLabel" destination="lbl-linecur-color" id="out-linecur-color-lbl"/>
@@ -468,6 +470,26 @@
                                             <action selector="lineCursorColorSelected:" target="-2" id="act-linecur-color"/>
                                         </connections>
                                     </popUpButton>
+                                    <button verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="chk-no-autosave-001">
+                                        <rect key="frame" x="18" y="262" width="400" height="18"/>
+                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                                        <buttonCell key="cell" type="check" title="Don't autosave while typing" bezelStyle="regularSquare" imagePosition="left" inset="2" id="cel-no-autosave-001">
+                                            <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
+                                            <font key="font" metaFont="system"/>
+                                        </buttonCell>
+                                        <connections>
+                                            <action selector="disableAutosaveWhileTypingClicked:" target="-2" id="act-no-autosave-001"/>
+                                        </connections>
+                                    </button>
+                                    <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="lbl-no-autosave-001">
+                                        <rect key="frame" x="36" y="200" width="600" height="56"/>
+                                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
+                                        <textFieldCell key="cell" lineBreakMode="wordWrapping" title="Changes are not written to disk while you type. Documents are still saved automatically when you close them or quit the app. If the app crashes or is force-quit, changes made since the last save may be lost." id="cel-lbl-no-autosave-001">
+                                            <font key="font" metaFont="smallSystem"/>
+                                            <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                                        </textFieldCell>
+                                    </textField>
                                     <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="btn-export-all">
                                         <rect key="frame" x="20" y="83" width="280" height="24"/>
                                         <buttonCell key="cell" type="push" title="Export All Settings" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="cel-export-all">

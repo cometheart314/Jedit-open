@@ -531,6 +531,59 @@ class Document: NSDocument {
         return true
     }
 
+    // MARK: - Autosaving While Typing
+
+    /// 入力中の定期自動保存を抑止する (環境設定「入力中は自動保存しない」)。
+    ///
+    /// AppKit は autosavesInPlace の書類を 2 つの目的でここへ流す。引数
+    /// `autosavingIsImplicitlyCancellable` がそれを区別する唯一の手掛かりで、
+    ///
+    /// - `true`  … 入力中の定期自動保存。NSDocumentController の定期スイープから
+    ///              呼ばれる (実測で最後の打鍵から約 8 秒後)。止めたいのはこれ。
+    /// - `false` … 書類を閉じるとき・アプリを終了するときの保存。
+    ///              `canCloseDocumentWithDelegate:` が autosavesInPlace かつ fileURL が
+    ///              ある書類に対して `autosaveWithImplicitCancellability:NO` を呼ぶ
+    ///              (AppKit のヘッダに明記されている)。これは絶対に止めてはいけない。
+    ///
+    /// `scheduleAutosaving()` はこの用途では梃子にならない。同メソッドが起点となる
+    /// `autosaveDocumentWithDelegate:` は「autosavesInPlace = YES で導入された自動保存には
+    /// 使われない」と AppKit のヘッダに明記されており、実測でも抑止しても定期保存は走った。
+    ///
+    /// 無題書類 (fileURL == nil) は素通しする。書き込み先が
+    /// ~/Library/Autosave Information 内のドラフトでユーザーのファイルを変更せず、
+    /// クラッシュ・強制終了時の唯一の救済だからである。
+    override func autosave(withImplicitCancellability autosavingIsImplicitlyCancellable: Bool,
+                           completionHandler: @escaping (Error?) -> Void) {
+        if autosavingIsImplicitlyCancellable, fileURL != nil,
+           UserDefaults.standard.bool(forKey: UserDefaults.Keys.disableAutosaveWhileTyping) {
+            // 保存しなかったが失敗ではない。hasUnautosavedChanges は true のまま残り、
+            // クローズ時の autosaveWithImplicitCancellability:NO で実際に書き込まれる。
+            completionHandler(nil)
+            return
+        }
+        super.autosave(withImplicitCancellability: autosavingIsImplicitlyCancellable,
+                       completionHandler: completionHandler)
+    }
+
+    /// クローズボタンの「未保存」ドット (`NSWindow.isDocumentEdited`) を実際の編集状態に合わせる。
+    ///
+    /// autosavesInPlace の書類では AppKit はこのドットを立てない (放っておいても
+    /// 保存されるため)。「入力中は自動保存しない」が有効なときは未保存の変更が
+    /// ディスクに反映されない時間が生まれ、ユーザーから見て未保存かどうかの手掛かりが
+    /// 何もなくなるため、その間だけ自前でドットを出す。設定が無効のときは AppKit の
+    /// 既定 (ドットなし) に戻す。
+    ///
+    /// `isDocumentEdited` は読み取り専用の同梱ヘルプでは常に false を返すオーバーライドが
+    /// あるため、ヘルプにドットが出ることはない。
+    func updateWindowEditedIndicator() {
+        let showsDot = UserDefaults.standard.bool(forKey: UserDefaults.Keys.disableAutosaveWhileTyping)
+            && isDocumentEdited
+        for wc in windowControllers {
+            guard let window = wc.window, window.isDocumentEdited != showsDot else { continue }
+            window.isDocumentEdited = showsDot
+        }
+    }
+
     /// ファイルが実際にロックされている（Finder ロック = immutable、または
     /// POSIX 的に書き込み不可）かどうかを返す。
     /// NSDocument.isLocked は sandbox 環境によっては親フォルダの xattr 読み取り
@@ -642,6 +695,10 @@ class Document: NSDocument {
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
         // 診断: 変更カウント呼び出しを記録 (全書類対象)
         logChangeCountDiagnostics(change)
+
+        // 「未保存」ドットは以降のどの経路を通っても最後に実状態へ合わせる
+        // (このメソッドは途中 return が多く、super を呼ばない経路もある)
+        defer { updateWindowEditedIndicator() }
 
         // 編集フラグを下げる clear はロック状態に関わらず常に通す
         if change == .changeCleared {

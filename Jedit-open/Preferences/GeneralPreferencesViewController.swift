@@ -37,6 +37,26 @@ class GeneralPreferencesViewController: NSViewController {
     /// サブビューを追加する。
     static var advancedTabAddonInstaller: ((GeneralPreferencesViewController) -> Void)?
 
+    /// Pro が「詳細」タブに差し込んだ追加行。共通側の最下段 (「入力中は自動保存しない」の
+    /// 説明文) の下へ積み直すために保持する。
+    private var advancedTabAddonRows: [NSView] = []
+
+    /// 説明文とその下のアドオン行のあいだの視覚的な間隔。
+    private static let advancedTabNoteGap: CGFloat = 12
+
+    /// アドオン行どうしの間隔 (タブ内の他の行と同じピッチ)。
+    private static let advancedTabRowGap: CGFloat = 8
+
+    /// Pro 版が「詳細」タブに追加した行を登録する。
+    ///
+    /// 登録された行は共通側の最下段 (説明文) の下へ順に積み直される。y 座標は
+    /// 共通側が決めるので、Pro 側は frame の x / 幅 / 高さだけ与えればよい。
+    /// 説明文の行数はウインドウ幅と訳文で変わるため、位置を直書きすると必ずずれる。
+    func addAdvancedTabAddonRow(_ row: NSView) {
+        advancedTabAddonRows.append(row)
+        layoutAdvancedTabNotes()
+    }
+
     @IBOutlet weak var autoStartCheckBox: NSButton!
     @IBOutlet weak var startupOptionPopupButton: NSPopUpButton!
     @IBOutlet weak var appearancePopupButton: NSPopUpButton!
@@ -50,6 +70,8 @@ class GeneralPreferencesViewController: NSViewController {
     // Advanced Options
     @IBOutlet weak var openMarkdownAsPlainTextCheckBox: NSButton!
     @IBOutlet weak var useSaveAsCheckBox: NSButton!
+    @IBOutlet weak var disableAutosaveWhileTypingCheckBox: NSButton!
+    @IBOutlet weak var disableAutosaveWhileTypingNoteLabel: NSTextField!
     @IBOutlet weak var lineCursorCheckBox: NSButton!
     @IBOutlet weak var lineCursorColorPopupButton: NSPopUpButton!
     @IBOutlet weak var lineCursorColorLabel: NSTextField!
@@ -74,10 +96,52 @@ class GeneralPreferencesViewController: NSViewController {
         setupDateTimeFormatMenus()
         setupLineCursorColorMenu()
         loadPreferences()
+        layoutAdvancedTabNotes()
         Self.advancedTabAddonInstaller?(self)
     }
 
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // 説明文は幅追従なので、ウインドウ幅が変われば行数 = 高さも変わる。
+        // 下に続くアドオン行もまとめて置き直す。
+        layoutAdvancedTabNotes()
+    }
+
     // MARK: - Setup
+
+    /// 「入力中は自動保存しない」の説明文を実際の行数ぶんの高さに詰め、
+    /// その下に続くアドオン行 (Pro の「青空文庫形式のルビを有効にする」) を積み直す。
+    ///
+    /// 説明文の行数は訳文の長さとウインドウ幅で変わる。XIB の高さのまま固定すると、
+    /// 行数が少ない言語では下に大きな空きができ、多い言語では文字が切れる。
+    /// 上端を固定したまま下端だけを実際の高さに合わせ、続く行はその下端からの
+    /// 相対位置で置くことで、どの言語でもどの幅でも間隔が揃う。
+    ///
+    /// 説明文は XIB で幅追従 (widthSizable) にしてある。幅を固定すると、パネルを
+    /// 狭めたときに枠からはみ出して文字が切れる。
+    private func layoutAdvancedTabNotes() {
+        guard let label = disableAutosaveWhileTypingNoteLabel else { return }
+        let frame = label.frame
+        let fittingBounds = NSRect(x: 0, y: 0, width: frame.width, height: .greatestFiniteMagnitude)
+        let fittingHeight = label.cell?.cellSize(forBounds: fittingBounds).height ?? frame.height
+        // 異常値でアドオン行が下のボタン群 (書き出す / 読み込む / 工場出荷時) に
+        // かぶらないよう上下に歯止めをかける
+        let height = min(max(ceil(fittingHeight), 16), 84)
+        if label.frame.height != height {
+            label.frame = NSRect(x: frame.origin.x, y: frame.maxY - height,
+                                 width: frame.width, height: height)
+        }
+
+        var top = label.frame.minY - Self.advancedTabNoteGap
+        for row in advancedTabAddonRows {
+            let rowFrame = NSRect(x: row.frame.origin.x, y: top - row.frame.height,
+                                  width: row.frame.width, height: row.frame.height)
+            if row.frame != rowFrame {
+                row.frame = rowFrame
+            }
+            top = rowFrame.minY - Self.advancedTabRowGap
+        }
+    }
 
     private func setupDateTimeFormatMenus() {
         // Date Format Popup
@@ -191,6 +255,10 @@ class GeneralPreferencesViewController: NSViewController {
         // Save As
         let useSaveAs = defaults.bool(forKey: UserDefaults.Keys.useSaveAs)
         useSaveAsCheckBox?.state = useSaveAs ? .on : .off
+
+        // 自動保存
+        let disableAutosaveWhileTyping = defaults.bool(forKey: UserDefaults.Keys.disableAutosaveWhileTyping)
+        disableAutosaveWhileTypingCheckBox?.state = disableAutosaveWhileTyping ? .on : .off
 
         // Line Cursor
         let lineCursor = defaults.bool(forKey: UserDefaults.Keys.lineCursorEnabled)
@@ -438,6 +506,44 @@ class GeneralPreferencesViewController: NSViewController {
         defaults.set(isOn, forKey: UserDefaults.Keys.useSaveAs)
     }
 
+    /// 「入力中は自動保存しない」の切り替え。
+    /// オンにするときだけ確認する (クラッシュ時に失われる変更が生まれるため)。
+    /// オフに戻す操作は安全側なので確認しない。
+    @IBAction func disableAutosaveWhileTypingClicked(_ sender: Any) {
+        guard let button = sender as? NSButton else { return }
+        let isOn = button.state == .on
+        guard isOn, let window = view.window else {
+            applyDisableAutosaveWhileTyping(isOn)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("Turn off autosaving while typing?", comment: "")
+        alert.informativeText = NSLocalizedString("If the app crashes or is force-quit, changes made since the last save will be lost, and fewer versions will be kept in Revert To > Browse All Versions. Documents are still saved automatically when you close them or quit the app.", comment: "")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString("Turn Off Autosaving", comment: ""))
+        alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
+        // Return で危険側を選ばせない (既定ボタンをキャンセルにする)
+        alert.buttons[0].keyEquivalent = ""
+        alert.buttons[1].keyEquivalent = "\r"
+
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn {
+                self.applyDisableAutosaveWhileTyping(true)
+            } else {
+                button.state = .off
+            }
+        }
+    }
+
+    private func applyDisableAutosaveWhileTyping(_ isOn: Bool) {
+        defaults.set(isOn, forKey: UserDefaults.Keys.disableAutosaveWhileTyping)
+        // 開いている書類の「未保存」ドットを即座に実状態へ合わせる
+        for case let document as Document in NSDocumentController.shared.documents {
+            document.updateWindowEditedIndicator()
+        }
+    }
+
     @IBAction func lineCursorClicked(_ sender: Any) {
         guard let button = sender as? NSButton else { return }
         let isOn = button.state == .on
@@ -603,6 +709,9 @@ class GeneralPreferencesViewController: NSViewController {
             "Encodings",  // EncodingManager のエンコーディングリスト
             // Markdown
             UserDefaults.Keys.openMarkdownAsPlainText,
+            // Save As / 自動保存
+            UserDefaults.Keys.useSaveAs,
+            UserDefaults.Keys.disableAutosaveWhileTyping,
             // Line Cursor
             UserDefaults.Keys.lineCursorEnabled,
             UserDefaults.Keys.lineCursorColor,

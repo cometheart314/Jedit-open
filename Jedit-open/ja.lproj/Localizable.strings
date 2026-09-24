@@ -635,3 +635,8 @@
 "Could not save the template." = "テンプレートを保存できませんでした。";
 "Could not open the template." = "テンプレートを開けませんでした。";
 "“%@” could not be found." = "“%@”が見つかりませんでした。";
+
+/* Autosave while typing (General preferences > Advanced) */
+"Turn off autosaving while typing?" = "入力中の自動保存を切りますか？";
+"If the app crashes or is force-quit, changes made since the last save will be lost, and fewer versions will be kept in Revert To > Browse All Versions. Documents are still saved automatically when you close them or quit the app." = "クラッシュや強制終了が起きると、最後に保存した時点以降の変更が失われます。また「復帰 > すべてのバージョンをブラウズ」に残る履歴が粗くなります。書類を閉じるときとアプリを終了するときは、従来どおり自動的に保存されます。";
+"Turn Off Autosaving" = "自動保存を切る";

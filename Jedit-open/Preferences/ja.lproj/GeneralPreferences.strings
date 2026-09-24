@@ -43,6 +43,12 @@
 /* Class = "NSButtonCell"; title = "Use \"Save As\" for Shift+Cmd+S"; ObjectID = "cel-saveas-001"; */
 "cel-saveas-001.title" = "Shift+Cmd+S で「別名で保存」を使用";
 
+/* Class = "NSButtonCell"; title = "Don't autosave while typing"; ObjectID = "cel-no-autosave-001"; */
+"cel-no-autosave-001.title" = "入力中は自動保存しない";
+
+/* Class = "NSTextFieldCell"; title = "Changes are not written to disk while you type..."; ObjectID = "cel-lbl-no-autosave-001"; */
+"cel-lbl-no-autosave-001.title" = "入力中にディスクへ書き込みません。書類を閉じるときとアプリを終了するときは、従来どおり自動的に保存されます。クラッシュや強制終了が起きると、最後に保存した時点以降の変更が失われることがあります。";
+
 /* Class = "NSButtonCell"; title = "Show line cursor (highlight current line)"; ObjectID = "cel-linecur-001"; */
 "cel-linecur-001.title" = "ラインカーソルを表示 (現在行をハイライト)";
 
