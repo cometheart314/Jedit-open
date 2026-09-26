@@ -543,8 +543,56 @@ class ScalingScrollView: NSScrollView {
 
     // MARK: - Tile Override
 
+    /// クリップビュー (本文の表示領域) がスクロールバーの下に潜り込んでいたら、重なる分を削る。
+    ///
+    /// 行番号表示 (スクロールビューを Auto Layout 配下に置く) のとき、legacy スタイルの
+    /// スクロールバーでもクリップビューがスクロールバーの下まで広がり、AppKit は重なりを
+    /// クリップビューの自動インセット (右 17・下 17) で逃がしていた (macOS 26/27 で実測:
+    /// スクロールビュー幅 791 = クリップ幅 791)。Jedit は本文の幅をクリップビューの外寸で
+    /// 決めているので、本文の右端が縦スクロールバーに隠れ、隠れた分だけ横スクロールが
+    /// 生じていた。下端も横スクロールバー (ステータス表示) の裏に本文が透けていた。
+    /// 重なりが無ければ何もしない。
+    private func excludeScrollersFromContentView() {
+        var clipFrame = contentView.frame
+        let original = clipFrame
+
+        if hasVerticalScroller, let scroller = verticalScroller, !scroller.isHidden,
+           scroller.scrollerStyle == .legacy, clipFrame.intersects(scroller.frame) {
+            if scroller.frame.midX >= clipFrame.midX {
+                clipFrame.size.width = scroller.frame.minX - clipFrame.minX
+            } else {
+                clipFrame.size.width = clipFrame.maxX - scroller.frame.maxX
+                clipFrame.origin.x = scroller.frame.maxX
+            }
+        }
+        if hasHorizontalScroller, let scroller = horizontalScroller, !scroller.isHidden,
+           scroller.scrollerStyle == .legacy, clipFrame.intersects(scroller.frame) {
+            if scroller.frame.midY >= clipFrame.midY {
+                clipFrame.size.height = scroller.frame.minY - clipFrame.minY
+            } else {
+                clipFrame.size.height = clipFrame.maxY - scroller.frame.maxY
+                clipFrame.origin.y = scroller.frame.maxY
+            }
+        }
+
+        guard clipFrame != original, clipFrame.width > 0, clipFrame.height > 0 else { return }
+        contentView.frame = clipFrame
+
+        // 重なりを逃がしていた自動インセットが削ったあとも残ると余白が二重になるので、
+        // 削った側は 0 に戻す。
+        var insets = contentView.contentInsets
+        if clipFrame.width != original.width { insets.right = 0 }
+        if clipFrame.height != original.height { insets.bottom = 0 }
+        if insets.right != contentView.contentInsets.right
+            || insets.bottom != contentView.contentInsets.bottom {
+            contentView.contentInsets = insets
+        }
+    }
+
     override func tile() {
         super.tile()
+        // スプリットボタン等でスクローラーの frame を詰めたあとに判定したいので最後に行う
+        defer { excludeScrollersFromContentView() }
 
         guard let verticalScroller = verticalScroller,
               let splitNoneButton = splitNoneButton,
