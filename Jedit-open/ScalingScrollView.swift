@@ -138,8 +138,18 @@ class ScalingScrollView: NSScrollView {
             scrollerStyle = .legacy
         }
         // scrollerStyle の伝播はスクローラー生成前だと届かないので、個体にも明示する
-        verticalScroller?.scrollerStyle = .legacy
-        horizontalScroller?.scrollerStyle = .legacy
+        var scrollerChanged = false
+        for scroller in [verticalScroller, horizontalScroller].compactMap({ $0 })
+        where scroller.scrollerStyle != .legacy {
+            scroller.scrollerStyle = .legacy
+            scrollerChanged = true
+        }
+        // 個体の scrollerStyle を変えてもスクロールビューは tile し直さない。
+        // overlay のまま tile された配置 (クリップビューがスクロールバーの下まで広がる) が
+        // 残るので、ここで組み直す。
+        if scrollerChanged {
+            tile()
+        }
     }
 
     private func observePreferredScrollerStyleChange() {
@@ -552,12 +562,17 @@ class ScalingScrollView: NSScrollView {
     /// 決めているので、本文の右端が縦スクロールバーに隠れ、隠れた分だけ横スクロールが
     /// 生じていた。下端も横スクロールバー (ステータス表示) の裏に本文が透けていた。
     /// 重なりが無ければ何もしない。
+    ///
+    /// 判定はスクローラー個体ではなくスクロールビューの scrollerStyle で行う。書類を開いた
+    /// 直後の tile の時点で個体がまだ overlay のままだと、個体で判定すると素通りしてしまう
+    /// (macOS 27 でリサイズするまで本文がはみ出す報告。見立てでありログ未確認)。
     private func excludeScrollersFromContentView() {
+        guard scrollerStyle == .legacy else { return }
         var clipFrame = contentView.frame
         let original = clipFrame
 
         if hasVerticalScroller, let scroller = verticalScroller, !scroller.isHidden,
-           scroller.scrollerStyle == .legacy, clipFrame.intersects(scroller.frame) {
+           clipFrame.intersects(scroller.frame) {
             if scroller.frame.midX >= clipFrame.midX {
                 clipFrame.size.width = scroller.frame.minX - clipFrame.minX
             } else {
@@ -566,7 +581,7 @@ class ScalingScrollView: NSScrollView {
             }
         }
         if hasHorizontalScroller, let scroller = horizontalScroller, !scroller.isHidden,
-           scroller.scrollerStyle == .legacy, clipFrame.intersects(scroller.frame) {
+           clipFrame.intersects(scroller.frame) {
             if scroller.frame.midY >= clipFrame.midY {
                 clipFrame.size.height = scroller.frame.minY - clipFrame.minY
             } else {
