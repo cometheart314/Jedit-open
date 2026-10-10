@@ -366,7 +366,7 @@ extension JeditTextView {
                 // 全文に適用（Undo グルーピングを壊さないよう Undo 登録を無効化）
                 let fullRange = NSRange(location: 0, length: textStorage.length)
                 undoManager?.disableUndoRegistration()
-                textStorage.addAttribute(.paragraphStyle, value: mutableStyle, range: fullRange)
+                textStorage.jeditAddAttributes([.paragraphStyle: mutableStyle], range: fullRange)
                 undoManager?.enableUndoRegistration()
             }
         } else if let currentStyle = currentStyle {
@@ -391,7 +391,7 @@ extension JeditTextView {
         if firstCharStyle != newStyle {
             // Undo 登録を無効化して、NSTextView の自動 Undo グルーピングを壊さないようにする
             undoManager?.disableUndoRegistration()
-            textStorage.addAttribute(.paragraphStyle, value: newStyle, range: fullRange)
+            textStorage.jeditAddAttributes([.paragraphStyle: newStyle], range: fullRange)
             undoManager?.enableUndoRegistration()
         }
     }

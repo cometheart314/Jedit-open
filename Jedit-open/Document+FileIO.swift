@@ -1753,7 +1753,10 @@ extension Document {
         let fontData = presetData.fontAndColors
         if let basicFont = NSFont(name: fontData.baseFontName, size: fontData.baseFontSize) {
             let range = NSRange(location: 0, length: textStorage.length)
-            textStorage.addAttribute(.font, value: basicFont, range: range)
+            // 読み込み直後のプレーンテキストはフォント代替でフォントだけが異なるランに
+            // 細かく分かれていることがある (5MB の TSV で 84 万ラン)。
+            // 素の addAttribute だと O(ラン数²) で書類が開かなくなるので一括版を使う。
+            textStorage.jeditAddAttributes([.font: basicFont], range: range)
         }
     }
 

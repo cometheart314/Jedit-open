@@ -1675,6 +1675,28 @@ class Document: NSDocument {
             // プレーンテキストとして読み込む場合は通常のフローへ
         }
 
+        // 本文の読み込みから基本フォントの適用までを 1 回の編集にまとめる (Jedit Ω と同じ)。
+        // まとめないと、本文を入れた時点で読み込み前のフォントのままフォント代替
+        // (fixAttributes) が全文に走り、和文・記号のたびにランが分かれる
+        // (5MB の TSV で 84 万ラン・数秒)。まとめれば代替は endEditing で 1 回だけ、
+        // それも基本フォントの上で走るのでほとんど分かれない。
+        // 書類を開くとき (レイアウトマネージャ未接続) だけに限る。復帰 (revert) 中は
+        // ウィンドウ側が読み込み途中の通知でレイアウトに触れうるため従来どおりにする。
+        let batchesLoadEditing = MainActor.assumeIsolated {
+            guard self.textStorage.layoutManagers.isEmpty else { return false }
+            self.textStorage.beginEditing()
+            return true
+        }
+        var loadEditingEnded = false
+        func endLoadEditing() {
+            guard batchesLoadEditing, !loadEditingEnded else { return }
+            loadEditingEnded = true
+            MainActor.assumeIsolated {
+                self.textStorage.endEditing()
+            }
+        }
+        defer { endLoadEditing() }
+
         // まず通常のファイル読み込みを行う
         // RTFD パッケージでシンボリックリンクがサンドボックス外を指す場合に
         // FileWrapper の作成が失敗することがあるため、フォールバックで再試行する
@@ -1741,6 +1763,9 @@ class Document: NSDocument {
                 // ブックマーク復元は read の終端（ルビ・傍点パースの後）で行う
             }
         }
+
+        // 基本フォントまで適用したのでここで編集を閉じ、フォント代替を 1 回だけ走らせる
+        endLoadEditing()
 
         // Share Extension からの一時ファイルは新規書類として扱う
         if url.lastPathComponent.hasPrefix("JeditShare-") {

@@ -218,7 +218,7 @@ extension EditorWindowController {
             applyFontToTextViews(font)
             if let textStorage = textDocument?.textStorage {
                 let range = NSRange(location: 0, length: textStorage.length)
-                textStorage.addAttribute(.font, value: font, range: range)
+                textStorage.jeditAddAttributes([.font: font], range: range)
             }
         }
 

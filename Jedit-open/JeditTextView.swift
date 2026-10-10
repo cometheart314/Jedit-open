@@ -407,7 +407,8 @@ class JeditTextView: NSTextView {
               range.length > 0,
               range.location + range.length <= textStorage.length else { return }
         guard shouldChangeText(in: range, replacementString: nil) else { return }
-        textStorage.addAttributes(attributes, range: range)
+        // 全文など広い範囲でも O(ラン数²) にならないよう一括版を使う
+        textStorage.jeditAddAttributes(attributes, range: range)
         didChangeText()
     }
 
@@ -421,7 +422,7 @@ class JeditTextView: NSTextView {
               range.length > 0,
               range.location + range.length <= textStorage.length else { return }
         guard shouldChangeText(in: range, replacementString: nil) else { return }
-        textStorage.removeAttribute(attributeKey, range: range)
+        textStorage.jeditRemoveAttribute(attributeKey, range: range)
         didChangeText()
     }
 

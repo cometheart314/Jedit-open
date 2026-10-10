@@ -401,7 +401,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             let fullRange = NSRange(location: 0, length: textStorage.length)
             if fullRange.length > 0 {
                 let charColor = presetColors?.character.nsColor ?? .textColor
-                textStorage.addAttribute(.foregroundColor, value: charColor, range: fullRange)
+                textStorage.jeditAddAttributes([.foregroundColor: charColor], range: fullRange)
             }
         }
 

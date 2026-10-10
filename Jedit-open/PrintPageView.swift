@@ -184,9 +184,15 @@ class PrintPageView: NSView {
     // MARK: - Layout Setup
 
     private func setupLayout(selectionOnly: Bool) {
+        cachedPageGlyphRanges = nil
         // 印刷用テキストストレージを作成（禁則処理対応のJOTextStorageを使用）
         // Note: layoutManagerはtextStorageを弱参照で保持するため、インスタンス変数で保持する
+        // 本文のコピーからフォント・色の適用までを 1 回の編集にまとめる。
+        // プレーンテキストの本文はフォント代替で細かいランに分かれている
+        // (5MB の TSV で数十万ラン) ため、まとめずに全文へフォントを当てると
+        // ランごとに処理が走り O(ラン数²) で印刷パネルが開かなくなる。
         let storage = JOTextStorage()
+        storage.beginEditing()
         storage.append(NSAttributedString(attributedString: sourceAttributedString(selectionOnly: selectionOnly)))
         storage.setLineBreakingType(lineBreakingType)
         storage.setKinsokuParamsFromDefaults()
@@ -196,12 +202,14 @@ class PrintPageView: NSView {
         // プレーンテキストの場合、フォントと色を適用
         if isPlainText {
             let fullRange = NSRange(location: 0, length: printTextStorage.length)
-            if let font = defaultFont {
-                printTextStorage.addAttribute(.font, value: font, range: fullRange)
-            }
             // 印刷時は常に黒文字を使用
-            printTextStorage.addAttribute(.foregroundColor, value: NSColor.black, range: fullRange)
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.black]
+            if let font = defaultFont {
+                attrs[.font] = font
+            }
+            printTextStorage.jeditAddAttributes(attrs, range: fullRange)
         }
+        storage.endEditing()
 
         // LayoutManagerをTextStorageに追加
         printTextStorage.addLayoutManager(layoutManager)
@@ -250,8 +258,18 @@ class PrintPageView: NSView {
                 break
             }
 
-            // まだテキストが残っているので、次のページを追加
-            addTextContainer(width: containerWidth, height: containerHeight)
+            // まだテキストが残っているので、残りに必要なページ数を見積もってまとめて追加する。
+            // 1 ページずつ追加すると、そのたびに glyphRange(for:) が先頭からコンテナを
+            // たどるため O(ページ数²) になり、数千ページの書類で印刷パネルが開かなくなる。
+            // 見積もりが足りなければ次の周回で追加し、余った分は trimEmptyContainers で除く。
+            let laidOutGlyphs = NSMaxRange(glyphRange)
+            let glyphsPerPage = max(1, laidOutGlyphs / textContainers.count)
+            let remainingGlyphs = totalGlyphs - laidOutGlyphs
+            let estimatedPages = (remainingGlyphs + glyphsPerPage - 1) / glyphsPerPage
+            let pagesToAdd = min(max(1, estimatedPages), maxPages - textContainers.count)
+            for _ in 0..<pagesToAdd {
+                addTextContainer(width: containerWidth, height: containerHeight)
+            }
         }
 
         // 不要なコンテナを削除（空のコンテナ）
@@ -265,6 +283,37 @@ class PrintPageView: NSView {
         } else {
             frame = NSRect(x: 0, y: 0, width: pageWidth, height: pageHeight * CGFloat(numberOfPages))
         }
+    }
+
+    /// ページ (コンテナ) ごとのグリフ範囲のキャッシュ。
+    /// glyphRange(for:) は呼ぶたびに先頭からコンテナをたどるため、全ページ分を
+    /// ページごとに求めると O(ページ数²) になる (1,100 ページで 11 秒)。
+    /// 行フラグメントを 1 回なめて全ページ分をまとめて求める。
+    private var cachedPageGlyphRanges: [NSRange]?
+
+    private func pageGlyphRange(at pageIndex: Int) -> NSRange {
+        if cachedPageGlyphRanges?.count != textContainers.count {
+            var ranges = [NSRange](repeating: NSRange(location: 0, length: 0),
+                                   count: textContainers.count)
+            var indexOfContainer: [ObjectIdentifier: Int] = [:]
+            for (index, container) in textContainers.enumerated() {
+                indexOfContainer[ObjectIdentifier(container)] = index
+            }
+            let allGlyphs = NSRange(location: 0, length: layoutManager.numberOfGlyphs)
+            layoutManager.enumerateLineFragments(forGlyphRange: allGlyphs) { _, _, container, lineGlyphRange, _ in
+                guard let index = indexOfContainer[ObjectIdentifier(container)] else { return }
+                if ranges[index].length == 0 {
+                    ranges[index] = lineGlyphRange
+                } else {
+                    ranges[index].length = NSMaxRange(lineGlyphRange) - ranges[index].location
+                }
+            }
+            cachedPageGlyphRanges = ranges
+        }
+        guard let ranges = cachedPageGlyphRanges, pageIndex < ranges.count else {
+            return NSRange(location: 0, length: 0)
+        }
+        return ranges[pageIndex]
     }
 
     /// 一時的なNSTextViewの参照を保持（縦書き設定のレイアウト方向を維持するため）
@@ -293,6 +342,17 @@ class PrintPageView: NSView {
     }
 
     private func trimEmptyContainers() {
+        // 最後のグリフが載ったコンテナより後ろを一度に除く
+        // (後ろから 1 つずつ glyphRange(for:) で調べると、そのたびに先頭からたどる)
+        let totalGlyphs = layoutManager.numberOfGlyphs
+        if totalGlyphs > 0,
+           let lastUsed = layoutManager.textContainer(forGlyphAt: totalGlyphs - 1, effectiveRange: nil),
+           let lastUsedIndex = textContainers.firstIndex(where: { $0 === lastUsed }) {
+            for index in stride(from: textContainers.count - 1, to: lastUsedIndex, by: -1) {
+                layoutManager.removeTextContainer(at: index)
+                textContainers.removeLast()
+            }
+        }
         while textContainers.count > 1 {
             let lastContainer = textContainers.last!
             let glyphRange = layoutManager.glyphRange(for: lastContainer)
@@ -455,7 +515,7 @@ class PrintPageView: NSView {
 
         // テキストを描画
         let textContainer = textContainers[pageIndex]
-        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        let glyphRange = pageGlyphRange(at: pageIndex)
 
         if glyphRange.length > 0 {
             let padding: CGFloat = 5.0
@@ -585,7 +645,7 @@ class PrintPageView: NSView {
     private func forceBlackText() {
         guard let storage = printTextStorage else { return }
         let fullRange = NSRange(location: 0, length: storage.length)
-        storage.addAttribute(.foregroundColor, value: NSColor.black, range: fullRange)
+        storage.jeditAddAttributes([.foregroundColor: NSColor.black], range: fullRange)
     }
 
     /// 不可視文字の表示を更新（アクセサリコントローラから呼ばれる）

@@ -153,7 +153,7 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
             let undoManager = textStorage.firstAttachedTextView?.undoManager
             undoManager?.disableUndoRegistration()
             isProcessingParagraphStyle = true
-            textStorage.addAttribute(.paragraphStyle, value: changedStyle, range: fullRange)
+            textStorage.jeditAddAttributes([.paragraphStyle: changedStyle], range: fullRange)
             isProcessingParagraphStyle = false
             undoManager?.enableUndoRegistration()
         }

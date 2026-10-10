@@ -201,16 +201,18 @@ class FindEngine {
             tv.scrollRangeToVisible(savedSelection)
         }
 
-        // 後方から置換してインデックスずれを防止
-        var delta = 0
-        for range in matches.reversed() {
-            let replacement = computeReplacement(for: range, in: textView.string)
-            textView.insertText(replacement, replacementRange: range)
-            delta += (replacement as NSString).length - range.length
-        }
+        // 置換文字列は置換前の本文から先にすべて求めておき、
+        // 置換は 1 回の編集にまとめる (一致ごとに編集すると一致数だけ処理が走る)
+        let text = textView.string
+        let replacements = matches.map { computeReplacement(for: $0, in: text) }
+        let replaced = textView.jeditReplaceAll(ranges: matches, with: replacements)
 
         textView.undoManager?.endUndoGrouping()
 
+        guard replaced else { return (0, 0) }
+        let delta = zip(matches, replacements).reduce(0) {
+            $0 + ($1.1 as NSString).length - $1.0.length
+        }
         return (matches.count, delta)
     }
 
