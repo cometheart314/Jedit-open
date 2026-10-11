@@ -33,6 +33,20 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
 
     static let shared = ScriptMenuController()
 
+    /// Script メニューの中身を作り直した直後に送られる。
+    /// Jedit Pro はこれを受けて、作り直した項目にユーザー定義のショートカットを再適用する。
+    static let didRebuildMenuNotification = Notification.Name("ScriptMenuControllerDidRebuildMenu")
+
+    /// スクリプト項目の identifier の接頭辞。後ろに Scripts フォルダからの相対パスが続く。
+    /// ファイル単位で安定させるため、ショートカット割り当てのキーとして使える。
+    static let scriptItemIdentifierPrefix = "menu.script.item."
+
+    /// メインメニューに挿入した Script サブメニュー
+    private weak var scriptMenu: NSMenu?
+
+    /// menuHasKeyEquivalent で一致した項目。直後に呼ばれる performKeyEquivalentItem で実行する。
+    private var pendingKeyEquivalentItem: NSMenuItem?
+
     /// スクリプトフォルダのURL（Application Support/<bundle-id>/Scripts/）
     private var scriptsFolderURL: URL {
         let bundleID = Bundle.main.bundleIdentifier ?? "jp.co.artman21.Jedit-open"
@@ -64,6 +78,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
         // Script サブメニューを作成
         let scriptMenu = NSMenu(title: "Script")
         scriptMenu.delegate = self
+        self.scriptMenu = scriptMenu
 
         // メニューバーの項目を作成（アイコンのみ、タイトルなし）
         let scriptMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -86,13 +101,76 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
             mainMenu.addItem(scriptMenuItem)
         }
 
+        // ショートカットで呼び出せるよう、メニューを開く前から中身を作っておく
+        rebuildMenu(scriptMenu)
+
         return scriptMenuItem
+    }
+
+    /// Script メニューの中身をスクリプトフォルダの現状に合わせて作り直す。
+    /// 環境設定のショートカット一覧を作る前など、メニューを開かずに最新化したいときに呼ぶ。
+    func refreshMenu() {
+        guard let menu = scriptMenu else { return }
+        rebuildMenu(menu)
     }
 
     // MARK: - NSMenuDelegate
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         rebuildMenu(menu)
+    }
+
+    /// キー入力のたびにフォルダを走査して作り直すのを避けるため、既存の項目から照合する。
+    /// (このメソッドを実装しないと、AppKit はキー入力のたびに menuNeedsUpdate を呼ぶ)
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent,
+                              target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool {
+        guard let item = itemMatchingKeyEquivalent(event, in: menu) else { return false }
+        pendingKeyEquivalentItem = item
+        target.pointee = self
+        action.pointee = #selector(performKeyEquivalentItem(_:))
+        return true
+    }
+
+    private func itemMatchingKeyEquivalent(_ event: NSEvent, in menu: NSMenu) -> NSMenuItem? {
+        let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+        let eventModifiers = event.modifierFlags.intersection(relevant)
+        let eventKey = (event.charactersIgnoringModifiers ?? "").lowercased()
+        guard !eventKey.isEmpty else { return nil }
+
+        for item in menu.items {
+            if let submenu = item.submenu {
+                if let found = itemMatchingKeyEquivalent(event, in: submenu) { return found }
+                continue
+            }
+            guard item.isEnabled, item.action != nil, !item.keyEquivalent.isEmpty else { continue }
+            var itemModifiers = item.keyEquivalentModifierMask.intersection(relevant)
+            // 大文字 1 文字の keyEquivalent は暗黙に Shift を含む (AppKit の慣例)
+            if item.keyEquivalent.count == 1,
+               let scalar = item.keyEquivalent.unicodeScalars.first,
+               ("A"..."Z").contains(Character(scalar)) {
+                itemModifiers.insert(.shift)
+            }
+            if item.keyEquivalent.lowercased() == eventKey && itemModifiers == eventModifiers {
+                return item
+            }
+        }
+        return nil
+    }
+
+    @objc private func performKeyEquivalentItem(_ sender: Any?) {
+        guard let item = pendingKeyEquivalentItem else { return }
+        pendingKeyEquivalentItem = nil
+        guard let action = item.action else { return }
+        NSApp.sendAction(action, to: item.target, from: item)
+    }
+
+    /// Option キーによる別動作 (スクリプトエディタで開く等) を行うか。
+    /// ショートカットに ⌥ を含めた場合に、実行ではなく別動作になるのを防ぐため、
+    /// キー入力から呼ばれたときは Option を見ない。
+    private var isOptionClick: Bool {
+        if NSApp.currentEvent?.type == .keyDown { return false }
+        return NSEvent.modifierFlags.contains(.option)
     }
 
     // MARK: - Menu Building
@@ -102,7 +180,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
 
         // スクリプトファイルを一覧表示
-        let scriptItems = buildScriptItems(for: scriptsFolderURL)
+        let scriptItems = buildScriptItems(for: scriptsFolderURL, relativePath: "")
         if !scriptItems.isEmpty {
             for item in scriptItems {
                 menu.addItem(item)
@@ -123,6 +201,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
             keyEquivalent: ""
         )
         openFolderItem.target = self
+        openFolderItem.identifier = NSUserInterfaceItemIdentifier("menu.script.openScriptsFolder")
         menu.addItem(openFolderItem)
 
         // Open Script Editor
@@ -132,6 +211,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
             keyEquivalent: ""
         )
         openEditorItem.target = self
+        openEditorItem.identifier = NSUserInterfaceItemIdentifier("menu.script.openScriptEditor")
         menu.addItem(openEditorItem)
 
         // Open Script Dictionaries サブメニュー
@@ -148,10 +228,13 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
         dictSubmenu.addItem(createDictionaryMenuItem(title: "Finder", tag: 2))
         dictItem.submenu = dictSubmenu
         menu.addItem(dictItem)
+
+        NotificationCenter.default.post(name: Self.didRebuildMenuNotification, object: self)
     }
 
     /// 指定ディレクトリのスクリプトファイルからメニュー項目を構築
-    private func buildScriptItems(for directoryURL: URL) -> [NSMenuItem] {
+    /// - Parameter relativePath: Scripts フォルダから directoryURL までの相対パス (直下は "")
+    private func buildScriptItems(for directoryURL: URL, relativePath: String) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         let fileManager = FileManager.default
 
@@ -167,6 +250,8 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
         let sorted = contents.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 
         for url in sorted {
+            let itemPath = relativePath + url.lastPathComponent
+            let itemIdentifier = NSUserInterfaceItemIdentifier(Self.scriptItemIdentifierPrefix + itemPath)
             let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
             let ext = url.pathExtension.lowercased()
 
@@ -179,6 +264,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
                     keyEquivalent: ""
                 )
                 menuItem.target = self
+                menuItem.identifier = itemIdentifier
                 menuItem.representedObject = url
                 // アプリのアイコンを取得して表示
                 let icon = NSWorkspace.shared.icon(forFile: url.path)
@@ -193,7 +279,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
                     keyEquivalent: ""
                 )
                 let submenu = NSMenu(title: url.lastPathComponent)
-                let subItems = buildScriptItems(for: url)
+                let subItems = buildScriptItems(for: url, relativePath: itemPath + "/")
                 if subItems.isEmpty {
                     let emptyItem = NSMenuItem(title: "No Scripts".localized, action: nil, keyEquivalent: "")
                     emptyItem.isEnabled = false
@@ -214,6 +300,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
                     keyEquivalent: ""
                 )
                 menuItem.target = self
+                menuItem.identifier = itemIdentifier
                 do {
                     let bookmarkData = try url.bookmarkData(
                         options: .withSecurityScope,
@@ -480,7 +567,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
             ) else { return }
 
             // Option キーが押されている場合はスクリプトエディタで開く
-            if NSEvent.modifierFlags.contains(.option) {
+            if isOptionClick {
                 openInScriptEditor(secureURL)
                 return
             }
@@ -488,7 +575,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
             executeScript(at: secureURL)
         } else if let url = sender.representedObject as? URL {
             // フォールバック: ブックマーク作成に失敗した場合の URL 直接使用
-            if NSEvent.modifierFlags.contains(.option) {
+            if isOptionClick {
                 openInScriptEditor(url)
                 return
             }
@@ -544,7 +631,7 @@ class ScriptMenuController: NSObject, NSMenuDelegate {
     @objc private func launchApp(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
 
-        if NSEvent.modifierFlags.contains(.option) {
+        if isOptionClick {
             // Option キー: Finder で表示
             NSWorkspace.shared.activateFileViewerSelecting([url])
             return
