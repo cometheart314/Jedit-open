@@ -60,6 +60,35 @@ class JeditTextView: NSTextView {
     /// 必要がないので、まとめて止めて最後に 1 回だけ更新する。
     static var isRulerUpdateSuppressed: Bool = false
 
+    /// これ以上の長さを選択したときは、ルーラー・フォントパネルの更新を選択の表示後に回す。
+    /// AppKit は選択変更 1 回の中で updateFontPanel / updateRuler を計 4 回呼び、そのたびに
+    /// updateInspectorBar が選択範囲全域の属性を走査する。7 万行のリッチテキストを
+    /// 全選択すると 1 回約 50ms × 4 で、選択の表示が目に見えて遅れていた。
+    static let deferredSelectionUpdateThreshold = 50_000
+
+    /// 大きな選択の変更中 (super.setSelectedRanges の中) は更新を保留する
+    private var isDeferringSelectionUpdates = false
+    private var pendingRulerUpdate = false
+    private var pendingFontPanelUpdate = false
+    private var isSelectionUpdateScheduled = false
+
+    /// 保留したルーラー更新を実行中 (updateRuler の保留判定を通り抜けさせる)
+    private var isPerformingDeferredRulerUpdate = false
+
+    /// 大きな選択で最後にルーラーを更新したときの状態。同じなら走査をやり直さない。
+    private struct RulerUpdateKey: Equatable {
+        let selectedRanges: [NSRange]
+        let textChangeCount: UInt
+        let isRulerVisible: Bool
+        let usesInspectorBar: Bool
+    }
+    private var lastLargeSelectionRulerUpdate: RulerUpdateKey?
+
+    /// 選択範囲の長さの合計
+    private var totalSelectedLength: Int {
+        selectedRanges.reduce(0) { $0 + $1.rangeValue.length }
+    }
+
     /// 直前に描画したラインカーソル矩形 (再描画時の dirty rect 計算に使う)。
     /// JeditTextView+LineCursor.swift から参照する。
     var lineCursorLastDrawnRect: NSRect?
@@ -464,7 +493,14 @@ class JeditTextView: NSTextView {
             }
         }
 
+        let selectedLength = ranges.reduce(0) { $0 + $1.rangeValue.length }
+        let defersUpdates = !stillSelecting && selectedLength >= Self.deferredSelectionUpdateThreshold
+        if defersUpdates { isDeferringSelectionUpdates = true }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if defersUpdates {
+            isDeferringSelectionUpdates = false
+            scheduleDeferredSelectionUpdates()
+        }
 
         // ラインカーソル (現在行ハイライト) の再描画。stillSelecting 中も矩形変化の
         // 可能性があるので毎回呼ぶ。中で UserDefaults を見てオフ時は何もしない。
@@ -1495,6 +1531,51 @@ class JeditTextView: NSTextView {
 
     /// ルーラー更新をオーバーライドして空のtextStorageでのクラッシュを防ぐ
     /// プレーンテキストの場合はアクセサリビュー（段落スタイルコントロール）を非表示にする
+    override func updateFontPanel() {
+        // 大きな選択の変更中は、選択の表示後に 1 回だけ更新する (updateRuler と同じ理由)
+        if isDeferringSelectionUpdates {
+            pendingFontPanelUpdate = true
+            return
+        }
+        super.updateFontPanel()
+    }
+
+    /// 保留したルーラー・フォントパネルの更新を、選択を描画したあと (次の
+    /// ランループ) に 1 回ずつ行う。main キューの非同期ブロックだと同じランループの
+    /// 描画より先に走ってしまうため、遅延 0 のタイマー (perform afterDelay) を使う。
+    private func scheduleDeferredSelectionUpdates() {
+        guard pendingRulerUpdate || pendingFontPanelUpdate, !isSelectionUpdateScheduled else { return }
+        isSelectionUpdateScheduled = true
+        perform(#selector(performDeferredSelectionUpdates), with: nil, afterDelay: 0)
+    }
+
+    @objc private func performDeferredSelectionUpdates() {
+        isSelectionUpdateScheduled = false
+        let updatesRuler = pendingRulerUpdate
+        let updatesFontPanel = pendingFontPanelUpdate
+        pendingRulerUpdate = false
+        pendingFontPanelUpdate = false
+        guard window != nil else { return }
+        if updatesRuler { performDeferredRulerUpdate() }
+        if updatesFontPanel { updateFontPanel() }
+    }
+
+    /// 保留したルーラー更新を行う。選択・本文・ルーラーの表示状態が前回と同じなら
+    /// 結果も同じなので、選択全域の走査 (updateInspectorBar) を省く。
+    private func performDeferredRulerUpdate() {
+        let key = RulerUpdateKey(
+            selectedRanges: selectedRanges.map { $0.rangeValue },
+            textChangeCount: (textStorage as? JOTextStorage)?.changeCount ?? 0,
+            isRulerVisible: isRulerVisible,
+            usesInspectorBar: usesInspectorBar)
+        // JOTextStorage でなければ本文の変更を見分けられないので毎回更新する
+        if textStorage is JOTextStorage, key == lastLargeSelectionRulerUpdate { return }
+        isPerformingDeferredRulerUpdate = true
+        updateRuler()
+        isPerformingDeferredRulerUpdate = false
+        lastLargeSelectionRulerUpdate = key
+    }
+
     override func updateRuler() {
         // 再入防止
         guard !isUpdatingRuler else { return }
@@ -1512,6 +1593,22 @@ class JeditTextView: NSTextView {
 
         // レイアウト確定中は更新しない（呼び出し側が終了後に 1 回だけ更新する）
         guard !JeditTextView.isRulerUpdateSuppressed else { return }
+
+        // 大きな選択では、選択の表示後 (次のランループ) に 1 回だけ更新する。
+        // 選択変更の中だけでなく、スクロールでレイアウトの穴を埋めるたびにも
+        // AppKit は updateRuler を呼ぶ (テキストビューのリサイズ経由)。全選択のまま
+        // スクロールバーをドラッグすると「穴埋め × 選択全域の走査」で固まっていた
+        // (7 万行のリッチテキストで 90 秒中 24 秒)。
+        if !isPerformingDeferredRulerUpdate,
+           isDeferringSelectionUpdates || totalSelectedLength >= Self.deferredSelectionUpdateThreshold {
+            pendingRulerUpdate = true
+            scheduleDeferredSelectionUpdates()
+            return
+        }
+        if !isPerformingDeferredRulerUpdate {
+            // 小さな選択で更新した → 大きな選択に戻ったときは走査し直す
+            lastLargeSelectionRulerUpdate = nil
+        }
 
         // ルーラーもインスペクタバーも出ていないときは更新する対象がない。
         // super.updateRuler() は内部で updateInspectorBar を呼び、選択範囲全域の

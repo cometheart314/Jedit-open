@@ -53,4 +53,7 @@
 - (BOOL)isEditing;
 - (BOOL)textStorageEdited;
 - (NSInteger)editingCount;
+
+/// 文字・属性が変更されるたびに増える番号。比べれば「前回から本文が変わったか」が分かる。
+@property (readonly) NSUInteger changeCount;
 @end

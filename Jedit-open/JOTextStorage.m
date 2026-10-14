@@ -111,6 +111,7 @@ static NSString * const JOCantSeparateChars = @"CantSeparateChars";
 
     delta = [str length] - range.length;
     textStorageEdited = YES;
+    _changeCount++;
     [self edited:NSTextStorageEditedCharacters range:range changeInLength:delta];
     textStorageEdited = NO;
 }
@@ -132,6 +133,7 @@ static NSString * const JOCantSeparateChars = @"CantSeparateChars";
     // 自動 Undo グルーピングが壊れ、連続入力が1文字ずつ Undo される問題が発生する。
 
     [mutableAttributedString setAttributes:attrs range:range];
+    _changeCount++;
     [self edited:NSTextStorageEditedAttributes range:range changeInLength:0];
 }
 
