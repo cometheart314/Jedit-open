@@ -781,9 +781,13 @@ extension Document {
     }
 
     /// 改行コードをLFに統一（読み込み時に使用、任意のスレッドから呼び出し可能）
+    /// 置換は `.literal` (文字コードの単純比較) で行う。オプションなしだと Unicode の
+    /// 正規化をしながら比較するため、置換が 1 つも無くても大きなファイルでは遅い
+    /// (4.7MB で 2 回の走査に約 0.08 秒)。対象の文字には同一視される別表記がないので
+    /// 結果は同じ。
     nonisolated func normalizeLineEndingsToLF(_ string: String) -> String {
-        var result = string.replacingOccurrences(of: "\r\n", with: "\n")
-        result = result.replacingOccurrences(of: "\r", with: "\n")
+        var result = string.replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
+        result = result.replacingOccurrences(of: "\r", with: "\n", options: .literal)
         return result
     }
 
@@ -805,19 +809,20 @@ extension Document {
         // 直接キー文字列を使用（nonisolatedコンテキストでのアクセス）
         if defaults.bool(forKey: "JOConvertYenToBackSlash") && isShiftJIS {
             // Shift_JISでデコードした際に円記号(U+00A5)になっている可能性がある
-            result = result.replacingOccurrences(of: "\u{00A5}", with: "\\")
+            result = result.replacingOccurrences(of: "\u{00A5}", with: "\\", options: .literal)
         }
 
         // Convert '‾' (0x7e) to Tilde '~' (U+007E) when Shift_JIS encoding group
         if defaults.bool(forKey: "JOConvertOverlineToTilde") && isShiftJIS {
             // Shift_JISでデコードした際にオーバーライン(U+203E)になっている可能性がある
-            result = result.replacingOccurrences(of: "\u{203E}", with: "~")
+            result = result.replacingOccurrences(of: "\u{203E}", with: "~", options: .literal)
         }
 
         // Convert FULLWIDTH TILDE '～' (U+FF5E) to WAVE DASH '〜' (U+301C)
         // これはエンコーディングに関係なく適用
+        // (置換はどれも .literal。理由は normalizeLineEndingsToLF と同じ)
         if defaults.bool(forKey: "JOConvertFullWidthTidle") {
-            result = result.replacingOccurrences(of: "\u{FF5E}", with: "\u{301C}")
+            result = result.replacingOccurrences(of: "\u{FF5E}", with: "\u{301C}", options: .literal)
         }
 
         return result
@@ -1057,7 +1062,7 @@ extension Document {
             // 「自動」の場合：エンコーディングを自動判定
 
             // 全候補を取得してデバッグ出力
-            let allCandidates = EncodingDetector.shared.detectEncodings(from: data, fileURL: currentFileURL)
+            let allCandidates = EncodingDetector.shared.detectEncodings(from: data, fileURL: currentFileURL, stopAtConfidentUTF8: true)
             #if DEBUG
             Swift.print("--- All Encoding Candidates ---")
             for (index, candidate) in allCandidates.enumerated() {
@@ -1745,19 +1750,31 @@ extension Document {
         printInfoData.apply(to: self.printInfo)
     }
 
-    /// プレーンテキストの場合、全文にBasic Fontを適用
+    /// プレーンテキストの場合、全文にBasic Font・文字色・基本の段落スタイルを適用
+    ///
+    /// 文字色と段落スタイルはウィンドウ側 (setupTextViews / applyPresetData) でも
+    /// 同じ値を当てる。ここで読み込みの編集に含めておけば、フォント代替は
+    /// 読み込みの endEditing で 1 回だけ走り、ウィンドウ側は本文に触らずに済む。
     func applyBasicFontIfPlainText() {
+        loadedBasicFont = nil
         guard documentType == .plain else { return }
         guard let presetData = self.presetData else { return }
 
         let fontData = presetData.fontAndColors
-        if let basicFont = NSFont(name: fontData.baseFontName, size: fontData.baseFontSize) {
-            let range = NSRange(location: 0, length: textStorage.length)
-            // 読み込み直後のプレーンテキストはフォント代替でフォントだけが異なるランに
-            // 細かく分かれていることがある (5MB の TSV で 84 万ラン)。
-            // 素の addAttribute だと O(ラン数²) で書類が開かなくなるので一括版を使う。
-            textStorage.jeditAddAttributes([.font: basicFont], range: range)
+        var attributes: [NSAttributedString.Key: Any] = [
+            .foregroundColor: fontData.colors.character.nsColor,
+            .paragraphStyle: presetData.format.defaultParagraphStyle,
+        ]
+        let basicFont = NSFont(name: fontData.baseFontName, size: fontData.baseFontSize)
+        if let basicFont {
+            attributes[.font] = basicFont
         }
+        let range = NSRange(location: 0, length: textStorage.length)
+        // 読み込み直後のプレーンテキストはフォント代替でフォントだけが異なるランに
+        // 細かく分かれていることがある (5MB の TSV で 84 万ラン)。
+        // 素の addAttribute だと O(ラン数²) で書類が開かなくなるので一括版を使う。
+        textStorage.jeditAddAttributes(attributes, range: range)
+        loadedBasicFont = basicFont
     }
 
     /// 現在のドキュメントタイプに応じたデフォルトのNewDocDataを作成

@@ -810,3 +810,55 @@ struct CodableColor: Codable, Equatable {
         systemColorName != nil
     }
 }
+
+// MARK: - Default Paragraph Style
+
+extension NewDocData.FormatData {
+    /// 段落スタイルに使うタブ幅。スペースモードではタブ幅はデフォルト値を使用する。
+    var effectiveTabWidthPoints: CGFloat {
+        tabWidthUnit == .points ? tabWidthPoints : 28.0
+    }
+
+    /// 書類の基本の段落スタイル (タブ幅・行間・段落間隔)。
+    /// プレーンテキストでは読み込み時 (Document) と表示時 (EditorWindowController) の
+    /// 両方で当てる。同じ値になるので、表示時は本文に触らずに済む。
+    var defaultParagraphStyle: NSMutableParagraphStyle {
+        NSMutableParagraphStyle.jeditDefault(
+            tabWidthPoints: effectiveTabWidthPoints,
+            interLineSpacing: interLineSpacing,
+            paragraphSpacingBefore: paragraphSpacingBefore,
+            paragraphSpacingAfter: paragraphSpacingAfter,
+            lineHeightMultiple: lineHeightMultiple,
+            lineHeightMinimum: lineHeightMinimum,
+            lineHeightMaximum: lineHeightMaximum)
+    }
+}
+
+extension NSMutableParagraphStyle {
+    /// 書類の基本の段落スタイルを作る
+    static func jeditDefault(
+        tabWidthPoints: CGFloat,
+        interLineSpacing: CGFloat,
+        paragraphSpacingBefore: CGFloat,
+        paragraphSpacingAfter: CGFloat,
+        lineHeightMultiple: CGFloat,
+        lineHeightMinimum: CGFloat,
+        lineHeightMaximum: CGFloat
+    ) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.defaultTabInterval = tabWidthPoints
+        // タブストップをクリア（defaultTabIntervalを使用するため）
+        style.tabStops = []
+        // 行の高さの倍率
+        style.lineHeightMultiple = lineHeightMultiple
+        // 最小・最大行高
+        style.minimumLineHeight = lineHeightMinimum
+        style.maximumLineHeight = lineHeightMaximum
+        // 行間（行の高さの倍率ではなく、追加の間隔）
+        style.lineSpacing = interLineSpacing
+        // 段落前後の間隔
+        style.paragraphSpacingBefore = paragraphSpacingBefore
+        style.paragraphSpacing = paragraphSpacingAfter
+        return style
+    }
+}

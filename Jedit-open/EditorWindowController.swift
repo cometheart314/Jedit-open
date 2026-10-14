@@ -428,7 +428,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 textView.backgroundColor = bgColor
                 scrollView.backgroundColor = bgColor
                 if isPlainText {
-                    textView.textColor = fgColor
+                    textView.jeditSetWholeTextAttribute(.foregroundColor, value: fgColor)
                 }
             }
             if let scrollView = scrollView2,
@@ -437,7 +437,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 textView.backgroundColor = bgColor
                 scrollView.backgroundColor = bgColor
                 if isPlainText {
-                    textView.textColor = fgColor
+                    textView.jeditSetWholeTextAttribute(.foregroundColor, value: fgColor)
                 }
             }
         case .page:
@@ -654,6 +654,12 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         let fontData = presetData.fontAndColors
         let baseFont = NSFont(name: fontData.baseFontName, size: fontData.baseFontSize)
             ?? NSFont.systemFont(ofSize: fontData.baseFontSize)
+
+        // フォント・色・段落スタイルはどれも本文全体の属性を変えうる。1 つの編集に
+        // まとめ、全文のフォント代替 (fixAttributes) とレイアウト無効化を 1 回で済ませる
+        // (7 万行の TSV で 1 回あたり数百ミリ秒かかる)。
+        let attributeStorage = textDocument?.textStorage
+        attributeStorage?.beginEditing()
         applyFontToTextViews(baseFont)
 
         // 色設定を適用（setupTextViews後に適用）
@@ -662,7 +668,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
         // setupTextViews後にパラグラフスタイル（タブ幅、行間、段落間隔）を適用
         // スペースモードではタブ幅はデフォルト値を使用
-        let tabWidthPoints = formatData.tabWidthUnit == .points ? formatData.tabWidthPoints : 28.0
+        let tabWidthPoints = formatData.effectiveTabWidthPoints
         // 既に本文を持つリッチテキスト書類の場合、RTF に保存されたパラグラフごとの
         // 行間・タブストップ設定を保持する。presetData の値で上書きすると、個別に
         // 設定した行間やルーラーのタブ位置が失われてしまうため。
@@ -683,6 +689,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             preserveExistingLineSpacing: isExistingRichTextFile,
             preserveExistingTabStops: isExistingRichTextFile
         )
+        attributeStorage?.endEditing()
 
         // setupTextViews後にルーラー設定を適用（単位設定を含む）
         updateRulerVisibility()
@@ -1080,12 +1087,33 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     func applyFontToTextViews(_ font: NSFont) {
         let isPlainText = textDocument?.documentType == .plain
 
+        // テキストビューは本文 (textStorage) を共有している。編集をまとめておけば
+        // 2 つ目以降のビューは本文がすでに基本フォントで一様なので触らずに済む
+        // (endEditing の前はフォント代替がまだ走らず、ランが分かれていない)。
+        let storage = textDocument?.textStorage
+        if isPlainText { storage?.beginEditing() }
+        defer { if isPlainText { storage?.endEditing() } }
+
+        // 開いた直後で、読み込み時に同じ基本フォントを当て済みなら本文には触らない
+        // (当て直すとフォント代替が全文に走り直す)。使えるのは最初の 1 回だけ。
+        let fontAlreadyApplied = isPlainText && textDocument?.loadedBasicFont == font
+        textDocument?.loadedBasicFont = nil
+        func applyPlainTextFont(_ textView: NSTextView) {
+            if fontAlreadyApplied {
+                var attrs = textView.typingAttributes
+                attrs[.font] = font
+                textView.typingAttributes = attrs
+            } else {
+                textView.jeditSetWholeTextAttribute(.font, value: font)
+            }
+        }
+
         // Continuous モードの場合
         if let scrollView = scrollView1,
            let textView = scrollView.documentView as? NSTextView {
             if isPlainText {
                 // プレーンテキスト: textStorage全体のフォントを設定
-                textView.font = font
+                applyPlainTextFont(textView)
             } else {
                 // リッチテキスト: typingAttributesのみ更新（既存の属性を保持）
                 var attrs = textView.typingAttributes
@@ -1097,7 +1125,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
            !scrollView.isHidden,
            let textView = scrollView.documentView as? NSTextView {
             if isPlainText {
-                textView.font = font
+                applyPlainTextFont(textView)
             } else {
                 var attrs = textView.typingAttributes
                 attrs[.font] = font
@@ -1108,7 +1136,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // Page モードの場合
         for textView in textViews1 {
             if isPlainText {
-                textView.font = font
+                applyPlainTextFont(textView)
             } else {
                 var attrs = textView.typingAttributes
                 attrs[.font] = font
@@ -1117,7 +1145,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         }
         for textView in textViews2 {
             if isPlainText {
-                textView.font = font
+                applyPlainTextFont(textView)
             } else {
                 var attrs = textView.typingAttributes
                 attrs[.font] = font
@@ -1162,20 +1190,15 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         preserveExistingTabStops: Bool = false
     ) {
         // デフォルトのパラグラフスタイルを作成
-        let defaultParagraphStyle = NSMutableParagraphStyle()
-        defaultParagraphStyle.defaultTabInterval = tabWidthPoints
-        // タブストップをクリア（defaultTabIntervalを使用するため）
-        defaultParagraphStyle.tabStops = []
-        // 行の高さの倍率
-        defaultParagraphStyle.lineHeightMultiple = lineHeightMultiple
-        // 最小・最大行高
-        defaultParagraphStyle.minimumLineHeight = lineHeightMinimum
-        defaultParagraphStyle.maximumLineHeight = lineHeightMaximum
-        // 行間（行の高さの倍率ではなく、追加の間隔）
-        defaultParagraphStyle.lineSpacing = interLineSpacing
-        // 段落前後の間隔
-        defaultParagraphStyle.paragraphSpacingBefore = paragraphSpacingBefore
-        defaultParagraphStyle.paragraphSpacing = paragraphSpacingAfter
+        // (プレーンテキストの読み込み時 (Document.applyBasicFontIfPlainText) と同じ作り方)
+        let defaultParagraphStyle = NSMutableParagraphStyle.jeditDefault(
+            tabWidthPoints: tabWidthPoints,
+            interLineSpacing: interLineSpacing,
+            paragraphSpacingBefore: paragraphSpacingBefore,
+            paragraphSpacingAfter: paragraphSpacingAfter,
+            lineHeightMultiple: lineHeightMultiple,
+            lineHeightMinimum: lineHeightMinimum,
+            lineHeightMaximum: lineHeightMaximum)
 
         // Continuous モードの場合
         if let scrollView = scrollView1,
@@ -1218,7 +1241,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             textStorage.beginEditing()
             if isPlainText {
                 // プレーンテキストの場合は全範囲に一括で設定（enumerateAttribute不要）
-                textStorage.addAttribute(.paragraphStyle, value: defaultParagraphStyle, range: fullRange)
+                // 同じスタイルがすでに当たっていれば触らない（全文の fixAttributes を避ける）
+                textStorage.jeditSetAttributeIfNeeded(.paragraphStyle, value: defaultParagraphStyle, range: fullRange)
             } else {
                 // リッチテキストの場合は既存のスタイルを保持しつつ設定を更新
                 textStorage.enumerateAttribute(.paragraphStyle, in: fullRange, options: []) { value, range, _ in
@@ -1266,7 +1290,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // リッチテキストは白背景固定（文字色はユーザー設定を保持）
             if isPlainText {
                 textView.backgroundColor = .textBackgroundColor
-                textView.textColor = .textColor
+                textView.jeditSetWholeTextAttribute(.foregroundColor, value: NSColor.textColor)
             } else {
                 textView.backgroundColor = .white
             }
@@ -1279,7 +1303,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         textView.selectedTextAttributes = selectedAttributes
         // リッチテキストでは既存の色属性を保持するため、textColorは設定しない
         if isPlainText {
-            textView.textColor = colors.character.nsColor
+            textView.jeditSetWholeTextAttribute(.foregroundColor, value: colors.character.nsColor)
         }
     }
 
@@ -1301,7 +1325,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // テキストがある場合はカーソル移動時に setSelectedRanges で上書きされるため、
             // 実質的に空の新規書類で初期文字色を効かせる役割となる。
             if isPlainText {
-                textView.textColor = colors.character.nsColor
+                textView.jeditSetWholeTextAttribute(.foregroundColor, value: colors.character.nsColor)
             } else {
                 var attrs = textView.typingAttributes
                 attrs[.foregroundColor] = colors.character.nsColor
@@ -1624,13 +1648,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 textView.backgroundColor = colors.background.nsColor
                 // リッチテキストでは既存の色属性を保持するため、textColorは設定しない
                 if isPlainTextDoc {
-                    textView.textColor = colors.character.nsColor
+                    textView.jeditSetWholeTextAttribute(.foregroundColor, value: colors.character.nsColor)
                 }
                 scrollView.backgroundColor = colors.background.nsColor
             } else if isPlainTextDoc {
                 // ダークモード対応（プレーンテキストのみ）
                 textView.backgroundColor = .textBackgroundColor
-                textView.textColor = .textColor
+                textView.jeditSetWholeTextAttribute(.foregroundColor, value: NSColor.textColor)
                 scrollView.backgroundColor = .textBackgroundColor
             } else {
                 // リッチテキストは白背景固定（文字色はユーザー設定を保持）
@@ -1753,13 +1777,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 textView.backgroundColor = colors.background.nsColor
                 // リッチテキストでは既存の色属性を保持するため、textColorは設定しない
                 if isPlainTextDoc {
-                    textView.textColor = colors.character.nsColor
+                    textView.jeditSetWholeTextAttribute(.foregroundColor, value: colors.character.nsColor)
                 }
                 scrollView.backgroundColor = colors.background.nsColor
             } else if isPlainTextDoc {
                 // ダークモード対応（プレーンテキストのみ）
                 textView.backgroundColor = .textBackgroundColor
-                textView.textColor = .textColor
+                textView.jeditSetWholeTextAttribute(.foregroundColor, value: NSColor.textColor)
                 scrollView.backgroundColor = .textBackgroundColor
             } else {
                 // リッチテキストは白背景固定（文字色はユーザー設定を保持）

@@ -74,6 +74,11 @@ final class EncodingDetector: Sendable {
     /// 信頼度の閾値（これ以下の場合はユーザーに選択を求める）
     nonisolated static let confidenceThreshold: Int32 = 50
 
+    /// UTF-8 以外の候補が取りうる信頼度の最大値
+    /// (detectWithNSString のロスなし変換 80、calculateConfidence の基本 50＋往復一致 30)。
+    /// これらの値を上げるときはこちらも合わせること。
+    private nonisolated static let maxNonUTF8Confidence: Int32 = 80
+
     // MARK: - Extended Attribute Key
 
     /// テキストエンコーディングを保存する拡張属性のキー
@@ -86,8 +91,10 @@ final class EncodingDetector: Sendable {
     ///   - data: 判定対象のデータ
     ///   - fileURL: ファイルURL（拡張属性取得用、オプション）
     ///   - suggestedEncodings: 候補となるエンコーディングのリスト（nilの場合はEncodingManagerから取得）
+    ///   - stopAtConfidentUTF8: true なら、UTF-8 が 1 位になることが確定した時点で
+    ///     ほかの候補を調べずに UTF-8 だけを返す (自動判定用。候補一覧を見せる場合は false)
     /// - Returns: 検出結果の配列（信頼度順）
-    nonisolated func detectEncodings(from data: Data, fileURL: URL? = nil, suggestedEncodings: [String.Encoding]? = nil) -> [EncodingDetectionResult] {
+    nonisolated func detectEncodings(from data: Data, fileURL: URL? = nil, suggestedEncodings: [String.Encoding]? = nil, stopAtConfidentUTF8: Bool = false) -> [EncodingDetectionResult] {
         // 空データの場合
         guard !data.isEmpty else {
             return [EncodingDetectionResult(encoding: .utf8, confidence: 100)]
@@ -108,6 +115,25 @@ final class EncodingDetector: Sendable {
             results.append(xattrResult)
             // 拡張属性でデコード成功した場合は確定
             return results
+        }
+
+        // 2b. Jedit が保存時に書いたプリセット (jp.co.artman21.jedit.presetData) の
+        // エンコーディング。他のアプリで書き換えられて古くなっていることもあるので、
+        // 厳密にデコードでき、往復でバイト列が一致する場合だけ採用する。
+        if let url = fileURL,
+           let presetResult = detectEncodingFromJeditPresetData(url, data: data) {
+            return [presetResult]
+        }
+
+        // 厳密な UTF-8 として読め、ほかのどの候補も届かない信頼度なら確定。
+        // ほかの候補は NSString の判定・試行とも最大 80 なので、81 以上の UTF-8 は
+        // 必ず 1 位になる。全候補でのデコード (4.7MB で 0.3 秒) を省く。
+        if stopAtConfidentUTF8,
+           let string = String(data: data, encoding: .utf8) {
+            let confidence = calculateConfidence(string: string, data: data, encoding: .utf8)
+            if confidence > Self.maxNonUTF8Confidence {
+                return [EncodingDetectionResult(encoding: .utf8, confidence: confidence, decodedString: string)]
+            }
         }
 
         // 3. NSString.stringEncoding で候補を取得
@@ -278,14 +304,46 @@ final class EncodingDetector: Sendable {
         }
 
         // 実際にデコードできるか確認
-        guard String(data: data, encoding: encoding) != nil else {
+        guard let string = String(data: data, encoding: encoding) else {
             return nil
         }
 
         return EncodingDetectionResult(
             encoding: encoding,
             name: "\(String.localizedName(of: encoding)) (xattr)",
-            confidence: 98  // 拡張属性による判定は非常に高い信頼度
+            confidence: 98,  // 拡張属性による判定は非常に高い信頼度
+            decodedString: string  // 読み込みでもう一度デコードしない
+        )
+    }
+
+    /// Jedit のプリセット拡張属性に記録されたエンコーディングで判定する。
+    /// 厳密にデコードでき、置換文字・制御文字がなく往復でバイト列が一致する
+    /// (calculateConfidence が UTF-8 以外の最大値に達する) 場合だけ採用する。
+    private nonisolated func detectEncodingFromJeditPresetData(_ url: URL, data: Data) -> EncodingDetectionResult? {
+        let key = "jp.co.artman21.jedit.presetData"
+        let size = getxattr(url.path, key, nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var buffer = Data(count: size)
+        let readSize = buffer.withUnsafeMutableBytes { bytes in
+            getxattr(url.path, key, bytes.baseAddress, size, 0, 0)
+        }
+        guard readSize > 0,
+              let json = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any],
+              let format = json["format"] as? [String: Any],
+              (format["richText"] as? Bool) == false,
+              let rawValue = (format["textEncoding"] as? NSNumber)?.uintValue,
+              rawValue != 0 else { return nil }
+
+        let encoding = String.Encoding(rawValue: rawValue)
+        guard let string = String(data: data, encoding: encoding),
+              calculateConfidence(string: string, data: data, encoding: encoding) >= Self.maxNonUTF8Confidence else {
+            return nil
+        }
+        return EncodingDetectionResult(
+            encoding: encoding,
+            name: "\(String.localizedName(of: encoding)) (Jedit)",
+            confidence: 98,
+            decodedString: string
         )
     }
 

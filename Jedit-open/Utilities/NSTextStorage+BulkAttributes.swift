@@ -27,6 +27,24 @@ extension NSMutableAttributedString {
         })
     }
 
+    /// 範囲全体の `key` を `value` にする。すでに範囲全体がその値なら何もしない。
+    ///
+    /// 同じ値を当て直しても NSTextStorage は全文を編集扱いにし、フォント代替
+    /// (fixAttributes) とレイアウト無効化を全文に走らせる (7 万行の TSV で 1 回
+    /// 数百ミリ秒)。書類を開くまでに文字色・段落スタイルは何度も同じ値で
+    /// 設定されるので、変わらないときは触らない。
+    func jeditSetAttributeIfNeeded(_ key: NSAttributedString.Key, value: Any, range: NSRange) {
+        let range = NSIntersectionRange(range, NSRange(location: 0, length: length))
+        guard range.length > 0 else { return }
+        var effective = NSRange()
+        if let current = attribute(key, at: range.location, longestEffectiveRange: &effective, in: range) as? NSObject,
+           NSMaxRange(effective) >= NSMaxRange(range),
+           current.isEqual(value) {
+            return
+        }
+        jeditAddAttributes([key: value], range: range)
+    }
+
     /// 範囲内の全ランから属性を取り除く (`removeAttribute(_:range:)` と同じ結果)。
     /// 理由は `jeditAddAttributes` と同じ。
     func jeditRemoveAttribute(_ key: NSAttributedString.Key, range: NSRange) {
@@ -92,6 +110,22 @@ extension NSMutableAttributedString {
 }
 
 extension NSTextView {
+
+    /// プレーンテキスト書類の `font = ` / `textColor = ` の代わり。
+    /// 本文全体と typingAttributes に同じ属性を設定する。
+    ///
+    /// 標準の setter は素の addAttribute で全文に当てるため、フォント代替で
+    /// 細かく分かれた本文では O(ラン数²) になる (7 万行の TSV でフォント 1 回
+    /// 約 3 秒)。また同じ値でも毎回全文の fixAttributes が走る。
+    func jeditSetWholeTextAttribute(_ key: NSAttributedString.Key, value: Any) {
+        if let storage = textStorage {
+            storage.jeditSetAttributeIfNeeded(key, value: value,
+                                              range: NSRange(location: 0, length: storage.length))
+        }
+        var attrs = typingAttributes
+        attrs[key] = value
+        typingAttributes = attrs
+    }
 
     /// 複数の範囲をまとめて置換する (「すべて置換」用)。Undo 対応。
     ///

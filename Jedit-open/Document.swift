@@ -66,21 +66,24 @@ enum LineEnding: Int, CaseIterable {
         var crCount = 0
         var crlfCount = 0
 
-        let chars = Array(string)
-        var i = 0
-        while i < chars.count {
-            if chars[i] == "\r" {
-                if i + 1 < chars.count && chars[i + 1] == "\n" {
+        // UTF-16 のコード単位で数える。Character (書記素) 単位だと "\r\n" が
+        // 1 文字にまとまり "\r" にも "\n" にも一致しないため CRLF を検出できない。
+        // 書記素への分解自体も大きなファイルでは遅い (4.7MB で 0.5 秒超)。
+        let cr: UInt16 = 0x0D
+        let lf: UInt16 = 0x0A
+        var previousWasCR = false
+        for unit in string.utf16 {
+            if unit == lf {
+                if previousWasCR {
+                    crCount -= 1
                     crlfCount += 1
-                    i += 2
-                    continue
                 } else {
-                    crCount += 1
+                    lfCount += 1
                 }
-            } else if chars[i] == "\n" {
-                lfCount += 1
+            } else if unit == cr {
+                crCount += 1
             }
-            i += 1
+            previousWasCR = unit == cr
         }
 
         // 最も多い改行コードを返す（デフォルトはLF）
@@ -292,6 +295,12 @@ class Document: NSDocument {
 
     /// BOM（Byte Order Mark）の有無（プレーンテキスト用）
     var hasBOM: Bool = false
+
+    /// 書類を開くときに読み込みの編集の中で全文に当てた基本フォント。
+    /// フォント代替で本文のランが分かれるため、ウィンドウ側では「すでに当たっているか」を
+    /// 本文から判定できない。これと同じフォントならウィンドウ側は当て直さない。
+    /// ウィンドウ側が最初のフォント適用で 1 回だけ使う (applyFontToTextViews)。
+    var loadedBasicFont: NSFont?
 
     /// この書類でエンコーディング・改行コード・BOM をユーザーが明示的に指定したか。
     ///
@@ -1766,6 +1775,10 @@ class Document: NSDocument {
 
         // 基本フォントまで適用したのでここで編集を閉じ、フォント代替を 1 回だけ走らせる
         endLoadEditing()
+        // 復帰 (revert) など読み込みを括れなかった場合は、ウィンドウ側の当て直しを省かない
+        if !batchesLoadEditing {
+            MainActor.assumeIsolated { self.loadedBasicFont = nil }
+        }
 
         // Share Extension からの一時ファイルは新規書類として扱う
         if url.lastPathComponent.hasPrefix("JeditShare-") {
