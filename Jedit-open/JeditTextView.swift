@@ -1850,10 +1850,19 @@ class JeditTextView: NSTextView {
         NSDocumentController.shared.openDocument(
             withContentsOf: openURL, display: true
         ) { document, _, error in
-            if let scopedURL = scopedURL { scopedURL.stopAccessingSecurityScopedResource() }
             guard error == nil, let document = document else {
+                if let scopedURL = scopedURL { scopedURL.stopAccessingSecurityScopedResource() }
                 NSSound.beep()
                 return
+            }
+            // スコープは書類に預け、閉じるまで保持する。ここで解放すると書類は
+            // 書き込み権を失い、以後の保存がアクセス権エラーになる。
+            if let scopedURL = scopedURL {
+                if let doc = document as? Document {
+                    doc.retainBorrowedSecurityScope(scopedURL)
+                } else {
+                    scopedURL.stopAccessingSecurityScopedResource()
+                }
             }
             guard let editor = document.windowControllers.first(
                 where: { $0 is EditorWindowController }

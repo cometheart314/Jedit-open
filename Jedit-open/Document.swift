@@ -408,6 +408,19 @@ class Document: NSDocument {
     /// ドキュメントを閉じる際に stopAccessingSecurityScopedResource() を呼ぶ
     var securityScopedAttachmentURLs: [URL] = []
 
+    /// 書類を開くために借りた親フォルダ等のセキュリティスコープ付き URL。
+    /// マルチ検索の結果やタグジャンプのリンクから開いた書類は、書類自身の sandbox
+    /// 拡張を持たず、親フォルダのブックマークのスコープだけでアクセスしている。
+    /// 開いた直後にスコープを解放すると以後の保存が「そのファイルを含むフォルダに
+    /// 書き込むためのアクセス権がありません」で失敗するため、書類を閉じるまで保持する。
+    private var borrowedSecurityScopeURLs: [URL] = []
+
+    /// `startAccessingSecurityScopedResource()` 済みの URL を書類に預ける。
+    /// 解放 (stopAccessing) は close() で行う。
+    func retainBorrowedSecurityScope(_ url: URL) {
+        borrowedSecurityScopeURLs.append(url)
+    }
+
     /// RTF → RTFD 変換で作成した .rtfd への書き込み権限を保持する file presenter。
     /// sandbox の「関連ファイル (related items)」は presenter を登録している間だけ
     /// アクセスが許可されるため、書類を閉じるまで登録したまま保持する
@@ -780,6 +793,12 @@ class Document: NSDocument {
             url.stopAccessingSecurityScopedResource()
         }
         securityScopedAttachmentURLs.removeAll()
+
+        // 書類を開くために借りたスコープを解放する (上の退避書き込みより後で)
+        for url in borrowedSecurityScopeURLs {
+            url.stopAccessingSecurityScopedResource()
+        }
+        borrowedSecurityScopeURLs.removeAll()
 
         // RTF → RTFD 変換で登録した file presenter を解除する
         if let presenter = relatedItemPresenter {
