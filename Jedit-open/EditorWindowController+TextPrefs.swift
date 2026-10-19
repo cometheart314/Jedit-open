@@ -479,9 +479,15 @@ extension EditorWindowController {
         return currentTextView()
     }
 
-    /// このウィンドウで現在編集に使える（表示中の）テキストビューかどうか
+    /// このウィンドウで現在編集に使える（表示中の）テキストビューかどうか。
+    /// 検索バー等の入力欄を編集中は firstResponder がフィールドエディタ（NSTextView）に
+    /// なるため、書類本体のテキストストレージを表示しているものだけを本文とみなす
+    /// （除外しないと、マルチ検索の置換が本文ではなく入力欄の文字列を書き換える）。
     private func isUsableEditorTextView(_ textView: NSTextView) -> Bool {
         guard textView.window === window, textView.superview != nil else { return false }
+        guard !textView.isFieldEditor,
+              let storage = textDocument?.textStorage,
+              textView.textStorage === storage else { return false }
         return !textView.isHiddenOrHasHiddenAncestor
     }
 
