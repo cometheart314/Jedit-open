@@ -30,6 +30,13 @@ import Foundation
 struct RecentSearchEntry: Codable, Equatable {
     var searchText: String
     var replaceText: String
+    // 検索オプション。記録した側が持つものだけ入れる（nil = 未記録）。
+    // 検索バーとマルチ検索（Pro）で同じ履歴を共有するため、両者のオプションを持つ。
+    var caseSensitive: Bool? = nil
+    var useRegex: Bool? = nil
+    var wholeWord: Bool? = nil
+    var diacriticInsensitive: Bool? = nil
+    var characterWidthInsensitive: Bool? = nil
 }
 
 // MARK: - Saved Pattern
@@ -122,11 +129,14 @@ class SearchHistoryManager {
     }
 
     func addSearchEntry(searchText: String, replaceText: String) {
-        guard !searchText.isEmpty else { return }
-        let entry = RecentSearchEntry(searchText: searchText, replaceText: replaceText)
+        addSearchEntry(RecentSearchEntry(searchText: searchText, replaceText: replaceText))
+    }
+
+    func addSearchEntry(_ entry: RecentSearchEntry) {
+        guard !entry.searchText.isEmpty else { return }
         var entries = recentSearchEntries
         // 同じ検索文字列のエントリを削除して先頭に追加
-        entries.removeAll { $0.searchText == searchText }
+        entries.removeAll { $0.searchText == entry.searchText }
         entries.insert(entry, at: 0)
         if entries.count > Self.maxHistoryItems {
             entries = Array(entries.prefix(Self.maxHistoryItems))
@@ -142,6 +152,42 @@ class SearchHistoryManager {
 
     func clearSearchEntries() {
         recentSearchEntries = []
+    }
+
+    // MARK: - Recent Replace Entries (find/replace pairs)
+
+    /// 置換を実行した検索・置換ペアの履歴。recentSearchEntries と違い、
+    /// 同じ検索文字列でも置換文字列が違えば別項目として残す。
+    var recentReplaceEntries: [RecentSearchEntry] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: UserDefaults.Keys.findRecentReplaceEntries) else {
+                return []
+            }
+            return (try? JSONDecoder().decode([RecentSearchEntry].self, from: data)) ?? []
+        }
+        set {
+            let data = try? JSONEncoder().encode(newValue)
+            UserDefaults.standard.set(data, forKey: UserDefaults.Keys.findRecentReplaceEntries)
+            NotificationCenter.default.post(name: Self.historyDidChangeNotification, object: self)
+        }
+    }
+
+    func addReplaceEntry(_ entry: RecentSearchEntry) {
+        if entry.searchText.isEmpty && entry.replaceText.isEmpty { return }
+        var entries = recentReplaceEntries
+        // 検索・置換文字列が同じ既存項目を先頭に再配置
+        entries.removeAll {
+            $0.searchText == entry.searchText && $0.replaceText == entry.replaceText
+        }
+        entries.insert(entry, at: 0)
+        if entries.count > Self.maxHistoryItems {
+            entries = Array(entries.prefix(Self.maxHistoryItems))
+        }
+        recentReplaceEntries = entries
+    }
+
+    func clearReplaceEntries() {
+        recentReplaceEntries = []
     }
 
     // MARK: - Saved Patterns

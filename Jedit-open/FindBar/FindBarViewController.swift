@@ -122,6 +122,18 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 履歴は他ウィンドウの検索バーやマルチ検索（Pro）と共有している。
+        // よそで更新されたらメニューを作り直す。
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSearchHistoryDidChange(_:)),
+            name: SearchHistoryManager.historyDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleSearchHistoryDidChange(_ notification: Notification) {
+        setupSearchFieldMenu()
     }
 
     override func viewDidLayout() {
@@ -331,6 +343,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
            NSEqualRanges(selectedRange, currentRange) {
             findEngine.replaceText = replaceField.stringValue
             historyManager.addReplaceTerm(replaceField.stringValue)
+            historyManager.addReplaceEntry(currentHistoryEntry(searchText: searchField.stringValue))
 
             if findEngine.replaceMatch(in: textView, at: selectedRange) != nil {
                 // 置換後に次のマッチへ移動
@@ -352,6 +365,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         findEngine.replaceText = replaceField.stringValue
         addToRecentSearches(searchText)
         historyManager.addReplaceTerm(replaceField.stringValue)
+        historyManager.addReplaceEntry(currentHistoryEntry(searchText: searchText))
 
         let count = findEngine.replaceAll(in: textView)
         performIncrementalSearch()
@@ -376,6 +390,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         findEngine.replaceText = replaceField.stringValue
         addToRecentSearches(searchText)
         historyManager.addReplaceTerm(replaceField.stringValue)
+        historyManager.addReplaceEntry(currentHistoryEntry(searchText: searchText))
 
         let count = findEngine.replaceAll(in: textView, within: selection)
         performIncrementalSearch()
@@ -708,6 +723,8 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             setupSearchFieldMenu()
         }
 
+        applyHistoryOptions(of: entry)
+
         // NSSearchField がメニュー選択後に stringValue を上書きするため、
         // 次のランループで値を再設定する
         DispatchQueue.main.async { [weak self] in
@@ -722,6 +739,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     @objc private func clearRecentSearchEntries(_ sender: Any?) {
         let savedSearchText = searchField.stringValue
         historyManager.clearSearchEntries()
+        historyManager.clearReplaceEntries()
         historyManager.clearSearchHistory()
         historyManager.clearReplaceHistory()
         searchField.recentSearches = []
@@ -880,12 +898,48 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     private func addToRecentSearches(_ term: String) {
         guard !term.isEmpty else { return }
         let replaceText = replaceField.stringValue
-        historyManager.addSearchEntry(searchText: term, replaceText: replaceText)
+        historyManager.addSearchEntry(currentHistoryEntry(searchText: term))
         historyManager.addSearchTerm(term)
         if !replaceText.isEmpty {
             historyManager.addReplaceTerm(replaceText)
         }
         setupSearchFieldMenu()
+    }
+
+    /// 現在の置換文字列と検索オプション込みの履歴項目を作る
+    private func currentHistoryEntry(searchText: String) -> RecentSearchEntry {
+        return RecentSearchEntry(
+            searchText: searchText,
+            replaceText: replaceField.stringValue,
+            caseSensitive: findEngine.options.caseSensitive,
+            useRegex: findEngine.options.useRegex,
+            wholeWord: findEngine.options.wholeWord
+        )
+    }
+
+    /// 履歴項目に記録された検索オプションをトグルに反映する（未記録のものはそのまま）
+    private func applyHistoryOptions(of entry: RecentSearchEntry) {
+        if let caseSensitive = entry.caseSensitive {
+            findEngine.options.caseSensitive = caseSensitive
+        }
+        if let useRegex = entry.useRegex {
+            findEngine.options.useRegex = useRegex
+        }
+        if let wholeWord = entry.wholeWord {
+            findEngine.options.wholeWord = wholeWord
+        }
+        if findEngine.options.useRegex {
+            findEngine.options.wholeWord = false
+        }
+
+        caseSensitiveToggle.state = findEngine.options.caseSensitive ? .on : .off
+        regexToggle.state = findEngine.options.useRegex ? .on : .off
+        wholeWordToggle.state = findEngine.options.wholeWord ? .on : .off
+        wholeWordToggle.isEnabled = !findEngine.options.useRegex
+
+        updateToggleAppearance(caseSensitiveToggle)
+        updateToggleAppearance(regexToggle)
+        updateToggleAppearance(wholeWordToggle)
     }
 
     // MARK: - Private: Incremental Search

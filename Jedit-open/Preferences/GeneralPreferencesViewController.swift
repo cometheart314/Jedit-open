@@ -726,6 +726,7 @@ class GeneralPreferencesViewController: NSViewController {
             UserDefaults.Keys.findSearchHistory,
             UserDefaults.Keys.findReplaceHistory,
             UserDefaults.Keys.findRecentSearchEntries,
+            UserDefaults.Keys.findRecentReplaceEntries,
             UserDefaults.Keys.findSavedPatterns,
             UserDefaults.Keys.findCaseSensitive,
             UserDefaults.Keys.findUseRegex,
