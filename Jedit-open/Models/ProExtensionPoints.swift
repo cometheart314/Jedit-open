@@ -145,6 +145,17 @@ protocol SpeechEngineProvider {
     /// 発話を停止する。stopSpeaking(_:) や cleanup から呼ばれる。
     /// silently=true なら UI への通知をスキップ (再入防止用)。
     func stopSpeaking(silently: Bool)
+
+    /// 発話を一時停止する (スペースキー押下中)。セッションは保持したまま。
+    func pauseSpeaking()
+
+    /// pauseSpeaking() で一時停止した発話を再開する。
+    func continueSpeaking()
+}
+
+extension SpeechEngineProvider {
+    func pauseSpeaking() {}
+    func continueSpeaking() {}
 }
 
 /// 機能プロバイダーのレジストリ（シングルトン）

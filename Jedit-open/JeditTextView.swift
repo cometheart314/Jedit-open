@@ -299,6 +299,8 @@ class JeditTextView: NSTextView {
         let result = super.resignFirstResponder()
         if result {
             invalidateLineCursorAcrossWindow()
+            // スペースを押したままフォーカスが移ると keyUp が届かないので、ここで再開する。
+            resumeSpeechPausedBySpaceKey()
         }
         return result
     }

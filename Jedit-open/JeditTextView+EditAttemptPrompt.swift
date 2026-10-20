@@ -36,6 +36,10 @@ extension JeditTextView {
     /// 編集ロック中の書類に typing 系のキー入力が来た場合のみアラートを表示し、
     /// それ以外は Pro フックを経由して super に流す。
     override func keyDown(with event: NSEvent) {
+        // 読み上げ中のスペースキーは「押している間だけ一時停止」に使う。
+        if handleSpeechPauseKeyDown(event) {
+            return
+        }
         if let kind = readOnlyEditPromptKind(for: event) {
             presentReadOnlyEditPrompt(kind: kind)
             return

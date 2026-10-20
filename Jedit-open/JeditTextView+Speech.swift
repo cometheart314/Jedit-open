@@ -63,6 +63,20 @@ extension JeditTextView {
     private static var baseLocationKey: UInt8 = 0
     private static var highlightedRangeKey: UInt8 = 0
     private static var savedSelectedRangesKey: UInt8 = 0
+    private static var pausedBySpaceKeyKey: UInt8 = 0
+    private static var resignKeyObserverKey: UInt8 = 0
+
+    /// スペースキー押下中で読み上げを一時停止しているか。
+    private var isSpeechPausedBySpaceKey: Bool {
+        get { return (objc_getAssociatedObject(self, &Self.pausedBySpaceKeyKey) as? Bool) ?? false }
+        set { objc_setAssociatedObject(self, &Self.pausedBySpaceKeyKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
+    /// 一時停止中にウィンドウがキーでなくなったら再開するための通知トークン。
+    private var speechResignKeyObserver: NSObjectProtocol? {
+        get { return objc_getAssociatedObject(self, &Self.resignKeyObserverKey) as? NSObjectProtocol }
+        set { objc_setAssociatedObject(self, &Self.resignKeyObserverKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
 
     /// 現在動作中の AVSpeechSynthesizer (発話中のみ非 nil)。
     private var speechSynthesizer: AVSpeechSynthesizer? {
@@ -325,6 +339,67 @@ extension JeditTextView {
         stopAndCleanupSpeech()
     }
 
+    // MARK: - Space Key Pause
+
+    /// 修飾キーなしのスペースキーか。
+    private func isPlainSpaceKey(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 49 else { return false }
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        return mods.isEmpty
+    }
+
+    /// 読み上げ中のスペースキー押下で一時停止する。処理した (= 本文に入力させない) なら true。
+    /// 押しっぱなしのキーリピートも飲み込む。変換中 (marked text あり) は IME に任せる。
+    func handleSpeechPauseKeyDown(_ event: NSEvent) -> Bool {
+        guard isPlainSpaceKey(event) else { return false }
+        if isSpeechPausedBySpaceKey { return true }
+        guard isSpeechActive, !hasMarkedText(), !event.isARepeat else { return false }
+
+        if let provider = FeatureProviderRegistry.shared.speechEngineProvider, provider.isSpeaking {
+            provider.pauseSpeaking()
+        } else if let synth = speechSynthesizer {
+            synth.pauseSpeaking(at: .immediate)
+        } else {
+            return false
+        }
+        isSpeechPausedBySpaceKey = true
+        // 押したまま別ウィンドウ/アプリへ移ると keyUp が届かないので、その時点で再開する。
+        speechResignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            self?.resumeSpeechPausedBySpaceKey()
+        }
+        return true
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if isSpeechPausedBySpaceKey && isPlainSpaceKey(event) {
+            resumeSpeechPausedBySpaceKey()
+            return
+        }
+        super.keyUp(with: event)
+    }
+
+    /// スペースキーによる一時停止を解除して読み上げを再開する。一時停止中でなければ何もしない。
+    func resumeSpeechPausedBySpaceKey() {
+        guard isSpeechPausedBySpaceKey else { return }
+        clearSpeechPausedBySpaceKey()
+        if let provider = FeatureProviderRegistry.shared.speechEngineProvider, provider.isSpeaking {
+            provider.continueSpeaking()
+        } else if let synth = speechSynthesizer, synth.isPaused {
+            synth.continueSpeaking()
+        }
+    }
+
+    /// 一時停止フラグと通知監視を片付ける (再開・停止のどちらでも呼ぶ)。
+    private func clearSpeechPausedBySpaceKey() {
+        isSpeechPausedBySpaceKey = false
+        if let observer = speechResignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            speechResignKeyObserver = nil
+        }
+    }
+
     /// 書類ウィンドウが閉じられる等で textView が window から外されるときに、
     /// 残っている発話セッションを必ず止める。これがないと Apple 経路では
     /// AVSpeechSynthesizer がプロセスに残って読み上げが続いてしまうし、
@@ -342,6 +417,7 @@ extension JeditTextView {
     /// stopSpeaking → didCancel → 本メソッド の再入を防ぐため synthesizer nil で早期 return。
     /// Pro 提供エンジンが動作中なら、そちらにも停止を伝える。
     fileprivate func stopAndCleanupSpeech() {
+        clearSpeechPausedBySpaceKey()
         let provider = FeatureProviderRegistry.shared.speechEngineProvider
         let providerActive = provider?.isSpeaking == true
         guard speechSynthesizer != nil || providerActive else { return }
@@ -437,6 +513,7 @@ extension JeditTextView {
     /// Pro 提供エンジンが正常終了・キャンセル・エラーで停止したときに呼ぶ。
     /// ハイライト解除と選択範囲復元を行い、状態変更通知を出す。
     func endExternalSpeechSession() {
+        clearSpeechPausedBySpaceKey()
         clearSpeechHighlight()
         restoreSelectionIfUntouched()
         speechBaseLocation = 0
