@@ -936,6 +936,10 @@ extension Document {
         if docType == .plain {
             // プレーンテキストの場合
 
+            // 末尾が NUL で埋まった壊れたファイル (書き込み・同期の中断跡) は、
+            // NUL を取り除いて開く。残すとバイナリ判定やエンコーディング判定で弾かれる。
+            let data = Self.trimmingTrailingNULPadding(data)
+
             // ファイルURLを取得（MainActorでfileURLにアクセス）
             let currentFileURL = MainActor.assumeIsolated {
                 self.fileURL
@@ -1799,6 +1803,19 @@ extension Document {
     }
 
     // MARK: - RTF Data Detection
+
+    /// テキストの末尾に付いた NUL (0x00) の詰め物を取り除く。
+    /// 書き込みや同期が中断されたファイルは、確保済みの領域が 0 のまま残ることがある。
+    /// UTF-16/32 は正当な内容にも NUL を含み末尾が 0x00 で終わりうるため、
+    /// BOM がある・本文側にも NUL がある・NUL が 1 バイトだけ のときは触らない。
+    nonisolated static func trimmingTrailingNULPadding(_ data: Data) -> Data {
+        guard let last = data.last, last == 0 else { return data }
+        guard !EncodingDetector.shared.hasBOM(data) else { return data }
+        guard let lastNonNUL = data.lastIndex(where: { $0 != 0 }) else { return data }
+        let content = data[data.startIndex...lastNonNUL]
+        guard data.endIndex - content.endIndex >= 2, !content.contains(0) else { return data }
+        return Data(content)
+    }
 
     /// データの先頭が RTF シグネチャ "{\rtf" で始まるかチェックする
     /// autosave 復元時に .txt 拡張子のファイルが実際には RTF データかどうかを判定するために使用
