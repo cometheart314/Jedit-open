@@ -94,21 +94,46 @@ struct NewDocData: Codable, Equatable {
             var kanjiSpace: Bool
             var tab: Bool
             var lineSeparator: Bool
+            /// 改行 (LF/CR) の表示。名前は歴史的経緯で paragraphBreak のまま（UI は「改行」）
             var paragraphBreak: Bool
+            /// 段落区切り (U+2029) の表示
+            var paragraphSeparator: Bool
             var pageBreak: Bool
             var verticalTab: Bool
 
             /// メンバーワイズイニシャライザ
             nonisolated init(space: Bool, nonBreakingSpace: Bool, kanjiSpace: Bool, tab: Bool,
-                 lineSeparator: Bool, paragraphBreak: Bool, pageBreak: Bool, verticalTab: Bool) {
+                 lineSeparator: Bool, paragraphBreak: Bool, paragraphSeparator: Bool,
+                 pageBreak: Bool, verticalTab: Bool) {
                 self.space = space
                 self.nonBreakingSpace = nonBreakingSpace
                 self.kanjiSpace = kanjiSpace
                 self.tab = tab
                 self.lineSeparator = lineSeparator
                 self.paragraphBreak = paragraphBreak
+                self.paragraphSeparator = paragraphSeparator
                 self.pageBreak = pageBreak
                 self.verticalTab = verticalTab
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case space, nonBreakingSpace, kanjiSpace, tab, lineSeparator,
+                     paragraphBreak, paragraphSeparator, pageBreak, verticalTab
+            }
+
+            /// paragraphSeparator は後から追加した項目。それ以前に保存された設定・書類では
+            /// 段落区切りを改行と同じ設定で表示していたので、paragraphBreak の値を引き継ぐ。
+            nonisolated init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                space = try c.decode(Bool.self, forKey: .space)
+                nonBreakingSpace = try c.decode(Bool.self, forKey: .nonBreakingSpace)
+                kanjiSpace = try c.decode(Bool.self, forKey: .kanjiSpace)
+                tab = try c.decode(Bool.self, forKey: .tab)
+                lineSeparator = try c.decode(Bool.self, forKey: .lineSeparator)
+                paragraphBreak = try c.decode(Bool.self, forKey: .paragraphBreak)
+                paragraphSeparator = try c.decodeIfPresent(Bool.self, forKey: .paragraphSeparator) ?? paragraphBreak
+                pageBreak = try c.decode(Bool.self, forKey: .pageBreak)
+                verticalTab = try c.decode(Bool.self, forKey: .verticalTab)
             }
 
             nonisolated static var `default`: ShowInvisibles {
@@ -119,6 +144,7 @@ struct NewDocData: Codable, Equatable {
                     tab: false,
                     lineSeparator: false,
                     paragraphBreak: false,
+                    paragraphSeparator: false,
                     pageBreak: false,
                     verticalTab: false
                 )
@@ -133,6 +159,7 @@ struct NewDocData: Codable, Equatable {
                     tab: true,
                     lineSeparator: true,
                     paragraphBreak: true,
+                    paragraphSeparator: true,
                     pageBreak: true,
                     verticalTab: true
                 )
@@ -147,6 +174,7 @@ struct NewDocData: Codable, Equatable {
                     tab: false,
                     lineSeparator: false,
                     paragraphBreak: false,
+                    paragraphSeparator: false,
                     pageBreak: false,
                     verticalTab: false
                 )
@@ -161,6 +189,7 @@ struct NewDocData: Codable, Equatable {
                 if tab { options.insert(.tabCharacter) }
                 if lineSeparator { options.insert(.lineSeparator) }
                 if paragraphBreak { options.insert(.returnCharacter) }
+                if paragraphSeparator { options.insert(.paragraphSeparator) }
                 if pageBreak { options.insert(.pageBreak) }
                 if verticalTab { options.insert(.verticalTab) }
                 return options
@@ -174,6 +203,7 @@ struct NewDocData: Codable, Equatable {
                 self.tab = options.contains(.tabCharacter)
                 self.lineSeparator = options.contains(.lineSeparator)
                 self.paragraphBreak = options.contains(.returnCharacter)
+                self.paragraphSeparator = options.contains(.paragraphSeparator)
                 self.pageBreak = options.contains(.pageBreak)
                 self.verticalTab = options.contains(.verticalTab)
             }

@@ -67,6 +67,7 @@ class NewDocumentsPreferencesViewController: NSViewController, NSTextViewDelegat
     @IBOutlet weak var invisibleTabCheckbox: NSButton!
     @IBOutlet weak var invisibleLineSeparatorCheckbox: NSButton!
     @IBOutlet weak var invisibleParagraphBreakCheckbox: NSButton!
+    @IBOutlet weak var invisibleParagraphSeparatorCheckbox: NSButton!
     @IBOutlet weak var invisiblePageBreakCheckbox: NSButton!
     @IBOutlet weak var invisibleVerticalTabCheckbox: NSButton!
 
@@ -402,6 +403,7 @@ class NewDocumentsPreferencesViewController: NSViewController, NSTextViewDelegat
         invisibleTabCheckbox?.state = data.view.showInvisibles.tab ? .on : .off
         invisibleLineSeparatorCheckbox?.state = data.view.showInvisibles.lineSeparator ? .on : .off
         invisibleParagraphBreakCheckbox?.state = data.view.showInvisibles.paragraphBreak ? .on : .off
+        invisibleParagraphSeparatorCheckbox?.state = data.view.showInvisibles.paragraphSeparator ? .on : .off
         invisiblePageBreakCheckbox?.state = data.view.showInvisibles.pageBreak ? .on : .off
         invisibleVerticalTabCheckbox?.state = data.view.showInvisibles.verticalTab ? .on : .off
 
@@ -532,6 +534,7 @@ class NewDocumentsPreferencesViewController: NSViewController, NSTextViewDelegat
             tab: invisibleTabCheckbox?.state == .on,
             lineSeparator: invisibleLineSeparatorCheckbox?.state == .on,
             paragraphBreak: invisibleParagraphBreakCheckbox?.state == .on,
+            paragraphSeparator: invisibleParagraphSeparatorCheckbox?.state == .on,
             pageBreak: invisiblePageBreakCheckbox?.state == .on,
             verticalTab: invisibleVerticalTabCheckbox?.state == .on
         )
@@ -1166,6 +1169,7 @@ class NewDocumentsPreferencesViewController: NSViewController, NSTextViewDelegat
         invisibleTabCheckbox?.state = .on
         invisibleLineSeparatorCheckbox?.state = .on
         invisibleParagraphBreakCheckbox?.state = .on
+        invisibleParagraphSeparatorCheckbox?.state = .on
         invisiblePageBreakCheckbox?.state = .on
         invisibleVerticalTabCheckbox?.state = .on
         saveCurrentPreset()
@@ -1178,6 +1182,7 @@ class NewDocumentsPreferencesViewController: NSViewController, NSTextViewDelegat
         invisibleTabCheckbox?.state = .off
         invisibleLineSeparatorCheckbox?.state = .off
         invisibleParagraphBreakCheckbox?.state = .off
+        invisibleParagraphSeparatorCheckbox?.state = .off
         invisiblePageBreakCheckbox?.state = .off
         invisibleVerticalTabCheckbox?.state = .off
         saveCurrentPreset()

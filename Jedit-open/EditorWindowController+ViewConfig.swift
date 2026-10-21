@@ -670,6 +670,15 @@ extension EditorWindowController {
         updateInvisibleCharacterDisplay()
     }
 
+    @IBAction func toggleShowParagraphSeparator(_ sender: Any?) {
+        if invisibleCharacterOptions.contains(.paragraphSeparator) {
+            invisibleCharacterOptions.remove(.paragraphSeparator)
+        } else {
+            invisibleCharacterOptions.insert(.paragraphSeparator)
+        }
+        updateInvisibleCharacterDisplay()
+    }
+
     @IBAction func toggleShowNonBreakingSpace(_ sender: Any?) {
         if invisibleCharacterOptions.contains(.nonBreakingSpace) {
             invisibleCharacterOptions.remove(.nonBreakingSpace)

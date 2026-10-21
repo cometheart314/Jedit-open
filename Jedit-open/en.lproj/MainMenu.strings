@@ -353,8 +353,8 @@
 /* Class = "NSMenu"; title = "Baseline"; ObjectID = "ijk-EB-dga"; */
 "ijk-EB-dga.title" = "Baseline";
 
-/* Class = "NSMenuItem"; title = "Line Break"; ObjectID = "insert-line-break-001"; */
-"insert-line-break-001.title" = "Line Break";
+/* Class = "NSMenuItem"; title = "Line Separator"; ObjectID = "insert-line-break-001"; */
+"insert-line-break-001.title" = "Line Separator";
 
 /* Class = "NSMenuItem"; title = "Page Break"; ObjectID = "insert-page-break-001"; */
 "insert-page-break-001.title" = "Page Break";
@@ -382,6 +382,9 @@
 
 /* Class = "NSMenuItem"; title = "↓ Line Separator"; ObjectID = "inv-ls-001"; */
 "inv-ls-001.title" = "↓ Line Separator";
+
+/* Class = "NSMenuItem"; title = "¶ Paragraph Break"; ObjectID = "inv-ps-001"; */
+"inv-ps-001.title" = "¶ Paragraph Break";
 
 /* Class = "NSMenuItem"; title = "° Non-breaking Space"; ObjectID = "inv-nbs-001"; */
 "inv-nbs-001.title" = "° Non-breaking Space";

@@ -299,7 +299,10 @@
 "dME-zg-fRw.title" = "ファイルパス";
 
 /* Class = "NSButtonCell"; title = "Line Separator"; ObjectID = "dsv-tV-WTp"; */
-"dsv-tV-WTp.title" = "行セパレータ";
+"dsv-tV-WTp.title" = "行セパレーター";
+
+/* Class = "NSButtonCell"; title = "Paragraph Break"; ObjectID = "psp-iv-CL1"; */
+"psp-iv-CL1.title" = "段落区切り";
 
 /* Class = "NSTabViewItem"; label = "Layout"; ObjectID = "eEO-bk-fAM"; */
 "eEO-bk-fAM.label" = "レイアウト";

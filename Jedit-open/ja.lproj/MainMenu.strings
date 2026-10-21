@@ -57,7 +57,7 @@
 "insert-submenu-001.title" = "挿入";
 "insert-submenu-menu.title" = "挿入";
 "insert-line-break-001.title" = "行セパレーター";
-"insert-para-break-001.title" = "改行";
+"insert-para-break-001.title" = "段落区切り";
 "insert-page-break-001.title" = "改ページ";
 "stamp-date-001.title" = "日付";
 "stamp-time-001.title" = "時刻";
@@ -254,7 +254,8 @@
 "inv-ret-001.title" = "↩ 改行";
 "inv-fws-001.title" = "◯ 全角スペース";
 "inv-nbs-001.title" = "° 非改行スペース";
-"inv-ls-001.title" = "↓ 行セパレータ";
+"inv-ls-001.title" = "↓ 行セパレーター";
+"inv-ps-001.title" = "¶ 段落区切り";
 "inv-vt-001.title" = "⇣ 垂直タブ";
 "inv-pb-001.title" = "╍ 改ページ";
 

@@ -302,7 +302,7 @@
 "Special Characters" = "特殊文字";
 "Tab" = "タブ";
 "Return" = "改行";
-"Line Break" = "行区切り";
+"Line Separator" = "行セパレーター";
 "Page Break" = "改ページ";
 
 /* Regex Patterns - Insert Pattern Menu */

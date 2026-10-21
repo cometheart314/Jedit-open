@@ -3125,6 +3125,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         if menuItem.action == #selector(toggleShowLineSeparator(_:)) {
             menuItem.state = invisibleCharacterOptions.contains(.lineSeparator) ? .on : .off
         }
+        if menuItem.action == #selector(toggleShowParagraphSeparator(_:)) {
+            menuItem.state = invisibleCharacterOptions.contains(.paragraphSeparator) ? .on : .off
+        }
         if menuItem.action == #selector(toggleShowNonBreakingSpace(_:)) {
             menuItem.state = invisibleCharacterOptions.contains(.nonBreakingSpace) ? .on : .off
         }

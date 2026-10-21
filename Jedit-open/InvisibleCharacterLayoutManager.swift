@@ -37,8 +37,9 @@ struct InvisibleCharacterOptions: OptionSet {
     static let nonBreakingSpace = InvisibleCharacterOptions(rawValue: 1 << 5)
     static let pageBreak = InvisibleCharacterOptions(rawValue: 1 << 6)
     static let verticalTab = InvisibleCharacterOptions(rawValue: 1 << 7)
+    static let paragraphSeparator = InvisibleCharacterOptions(rawValue: 1 << 8)
 
-    static let all: InvisibleCharacterOptions = [.returnCharacter, .tabCharacter, .spaceCharacter, .fullWidthSpaceCharacter, .lineSeparator, .nonBreakingSpace, .pageBreak, .verticalTab]
+    static let all: InvisibleCharacterOptions = [.returnCharacter, .tabCharacter, .spaceCharacter, .fullWidthSpaceCharacter, .lineSeparator, .nonBreakingSpace, .pageBreak, .verticalTab, .paragraphSeparator]
     static let none: InvisibleCharacterOptions = []
 }
 
@@ -75,7 +76,8 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
     private let tabSymbol = "▸"              // U+25B8 右向き三角（タブ）
     private let spaceSymbol = "·"            // U+00B7 中点（半角スペース）
     private let fullWidthSpaceSymbol = "◯"   // U+25EF 大きな丸（全角スペース）
-    private let lineSeparatorSymbol = "↓"    // U+2193 下矢印（行区切り）
+    private let paragraphSeparatorSymbol = "¶" // U+00B6 段落記号（段落区切り U+2029）
+    private let lineSeparatorSymbol = "↓"    // U+2193 下矢印（行セパレーター）
     private let nonBreakingSpaceSymbol = "°" // U+00B0 度記号（非改行スペース）
     private let pageBreakSymbol = "╍"        // U+254D 破線（改ページ）
     private let verticalTabSymbol = "⇣"      // U+21E3 下矢印（垂直タブ）
@@ -174,6 +176,10 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
                 if invisibleCharacterOptions.contains(.fullWidthSpaceCharacter) {
                     symbol = fullWidthSpaceSymbol
                 }
+            case 0x2029: // Paragraph Separator
+                if invisibleCharacterOptions.contains(.paragraphSeparator) {
+                    symbol = paragraphSeparatorSymbol
+                }
             case 0x2028: // Line Separator
                 if invisibleCharacterOptions.contains(.lineSeparator) {
                     symbol = lineSeparatorSymbol
@@ -233,7 +239,7 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
 
                 // 垂直位置を計算
                 let verticalOffset: CGFloat
-                if char == 0x0A || char == 0x0D {
+                if char == 0x0A || char == 0x0D || char == 0x2029 {
                     // 改行マークはベースライン付近に配置（下寄り）
                     verticalOffset = lineRect.height - symbolSize.height - (fontSize * 0.1)
                 } else {

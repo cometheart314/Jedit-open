@@ -466,7 +466,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         let specialCharacters: [(symbol: String, title: String, insertion: String)] = [
             ("▸", "Tab", "\\t"),
             ("↩", "Return", "\\n"),
-            ("↓", "Line Break", "\\x{2028}"),
+            ("↓", "Line Separator", "\\x{2028}"),
             ("╍", "Page Break", "\\f"),
         ]
 

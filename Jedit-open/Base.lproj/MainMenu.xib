@@ -271,7 +271,7 @@
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Insert" id="insert-submenu-menu">
                                     <items>
-                                        <menuItem title="Line Break" identifier="menu.edit.insert.lineBreak" id="insert-line-break-001">
+                                        <menuItem title="Line Separator" identifier="menu.edit.insert.lineBreak" id="insert-line-break-001">
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="insertLineBreak:" target="-1" id="insert-line-break-act"/>
@@ -568,6 +568,12 @@
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="toggleShowLineSeparator:" target="-1" id="inv-ls-act"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="¶ Paragraph Break" identifier="menu.view.invisibles.paragraphSeparator" id="inv-ps-001">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="toggleShowParagraphSeparator:" target="-1" id="inv-ps-act"/>
                                             </connections>
                                         </menuItem>
                                         <menuItem title="° Non-breaking Space" identifier="menu.view.invisibles.nonBreakingSpace" id="inv-nbs-001">
