@@ -43,6 +43,7 @@
 
 /* Document Controller */
 "Show Hidden Files" = "不可視ファイルを表示";
+"Open in Tab" = "タブで開く";
 
 /* Document Types */
 "Make Plain Text" = "プレーンテキストにする";

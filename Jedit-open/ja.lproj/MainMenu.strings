@@ -18,11 +18,16 @@
 /* File Menu */
 "dMs-cI-mzQ.title" = "ファイル";
 "bib-Uj-vzu.title" = "ファイル";
-"Was-JA-tGl.title" = "新規";
-"new-doc-submenu.title" = "新規";
+"Was-JA-tGl.title" = "新規ウインドウ";
+"new-doc-submenu.title" = "新規ウインドウ";
 "new-default-001.title" = "デフォルト";
 "new-plain-001.title" = "プレーンテキスト";
 "new-rich-001.title" = "リッチテキスト";
+"newtab-item-001.title" = "新規タブ";
+"newtab-submenu.title" = "新規タブ";
+"newtab-default-001.title" = "デフォルト";
+"newtab-plain-001.title" = "プレーンテキスト";
+"newtab-rich-001.title" = "リッチテキスト";
 "IAo-SY-fd9.title" = "開く…";
 "tXI-mr-wws.title" = "最近使った項目を開く";
 "oas-Oc-fiZ.title" = "最近使った項目を開く";

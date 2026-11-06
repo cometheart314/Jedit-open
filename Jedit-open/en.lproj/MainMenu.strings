@@ -236,8 +236,8 @@
 /* Class = "NSMenuItem"; title = "Underline"; ObjectID = "WRG-CD-K1S"; */
 "WRG-CD-K1S.title" = "Underline";
 
-/* Class = "NSMenuItem"; title = "New"; ObjectID = "Was-JA-tGl"; */
-"Was-JA-tGl.title" = "New";
+/* Class = "NSMenuItem"; title = "New Window"; ObjectID = "Was-JA-tGl"; */
+"Was-JA-tGl.title" = "New Window";
 
 /* Class = "NSMenuItem"; title = "Paste and Match Style"; ObjectID = "WeT-3V-zwk"; */
 "WeT-3V-zwk.title" = "Paste and Match Style";
@@ -437,14 +437,19 @@
 /* Class = "NSMenuItem"; title = "Default"; ObjectID = "new-default-001"; */
 "new-default-001.title" = "Default";
 
-/* Class = "NSMenu"; title = "New"; ObjectID = "new-doc-submenu"; */
-"new-doc-submenu.title" = "New";
+/* Class = "NSMenu"; title = "New Window"; ObjectID = "new-doc-submenu"; */
+"new-doc-submenu.title" = "New Window";
 
 /* Class = "NSMenuItem"; title = "Plain Text"; ObjectID = "new-plain-001"; */
 "new-plain-001.title" = "Plain Text";
 
 /* Class = "NSMenuItem"; title = "Rich Text"; ObjectID = "new-rich-001"; */
 "new-rich-001.title" = "Rich Text";
+"newtab-item-001.title" = "New Tab";
+"newtab-submenu.title" = "New Tab";
+"newtab-default-001.title" = "Default";
+"newtab-plain-001.title" = "Plain Text";
+"newtab-rich-001.title" = "Rich Text";
 
 /* Class = "NSMenuItem"; title = "Ligatures"; ObjectID = "o6e-r0-MWq"; */
 "o6e-r0-MWq.title" = "Ligatures";

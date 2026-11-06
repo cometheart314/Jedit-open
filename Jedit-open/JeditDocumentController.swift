@@ -49,6 +49,13 @@ class JeditDocumentController: NSDocumentController {
     /// ポップアップで選択されたプリセットインデックス（-1 = 未選択、-2 = Clipboard）
     private var selectedPresetIndex: Int = -1
 
+    /// Open パネルの「タブで開く」チェックボックスの状態（次回以降も保持）
+    private static let openInTabDefaultsKey = "OpenPanel.OpenInTab"
+    private var opensInTab: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.openInTabDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.openInTabDefaultsKey) }
+    }
+
     /// 起動処理が完了するまで openDocument を抑制するフラグ
     var suppressOpenPanel = true
 
@@ -98,21 +105,41 @@ class JeditDocumentController: NSDocumentController {
             self.currentOpenPanel = nil
             let presetIndex = self.selectedPresetIndex
             self.selectedPresetIndex = -1
+            let inTab = self.opensInTab
+            let appDelegate = NSApp.delegate as? AppDelegate
 
             if presetIndex == -2 {
                 // Clipboard から新規書類を作成
-                (NSApp.delegate as? AppDelegate)?.newDocumentFromClipboard(nil)
+                if inTab {
+                    appDelegate?.newTabFromClipboard(nil)
+                } else {
+                    appDelegate?.newDocumentFromClipboard(nil)
+                }
             } else if presetIndex >= 0 {
                 // プリセットから新規書類を作成
                 let menuItem = NSMenuItem()
                 menuItem.tag = presetIndex
-                (NSApp.delegate as? AppDelegate)?.newDocumentWithPreset(menuItem)
+                if inTab {
+                    appDelegate?.newTabWithPreset(menuItem)
+                } else {
+                    appDelegate?.newDocumentWithPreset(menuItem)
+                }
             } else if response == .OK {
-                // 選択されたファイルを開く
+                // 選択されたファイルを開く。タブで開く場合は表示を自前で行う
+                // (display: true だと AppKit が単独ウィンドウで表示してしまう)
                 for url in openPanel.urls {
-                    self.openDocument(withContentsOf: url, display: true) { _, _, error in
+                    self.openDocument(withContentsOf: url, display: !inTab) { document, _, error in
                         if let error = error {
                             NSApp.presentError(error)
+                            return
+                        }
+                        if inTab, let document = document {
+                            // 既に開いている書類は既存ウィンドウを前面に出すだけ
+                            if document.windowControllers.isEmpty {
+                                appDelegate?.showDocument(document, inTab: true)
+                            } else {
+                                document.showWindows()
+                            }
                         }
                     }
                 }
@@ -161,7 +188,7 @@ class JeditDocumentController: NSDocumentController {
 
     // MARK: - Accessory View
 
-    /// 「New Document」ポップアップボタンと「Show Hidden Files」チェックボックスを含むアクセサリビューを作成
+    /// 「New Document」ポップアップボタンと「Show Hidden Files」「Open in Tab」チェックボックスを含むアクセサリビューを作成
     private func createNewDocumentAccessoryView() -> NSView {
         // New Document ポップアップボタン
         let popupButton = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -173,16 +200,25 @@ class JeditDocumentController: NSDocumentController {
         let checkbox = NSButton(checkboxWithTitle: "Show Hidden Files".localized, target: self, action: #selector(showHiddenFilesToggled(_:)))
         checkbox.translatesAutoresizingMaskIntoConstraints = false
 
+        // タブで開く チェックボックス
+        let tabCheckbox = NSButton(checkboxWithTitle: "Open in Tab".localized, target: self, action: #selector(openInTabToggled(_:)))
+        tabCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        tabCheckbox.state = opensInTab ? .on : .off
+
         // コンテナビュー
         let containerView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 32))
         containerView.addSubview(popupButton)
         containerView.addSubview(checkbox)
+        containerView.addSubview(tabCheckbox)
 
         NSLayoutConstraint.activate([
             popupButton.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
             popupButton.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 0),
             checkbox.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
             checkbox.leadingAnchor.constraint(equalTo: popupButton.trailingAnchor, constant: 16),
+            tabCheckbox.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
+            tabCheckbox.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 16),
+            tabCheckbox.trailingAnchor.constraint(lessThanOrEqualTo: containerView.trailingAnchor),
             containerView.heightAnchor.constraint(equalToConstant: 32),
         ])
 
@@ -223,6 +259,10 @@ class JeditDocumentController: NSDocumentController {
 
     @objc private func showHiddenFilesToggled(_ sender: NSButton) {
         currentOpenPanel?.showsHiddenFiles = (sender.state == .on)
+    }
+
+    @objc private func openInTabToggled(_ sender: NSButton) {
+        opensInTab = (sender.state == .on)
     }
 
     @objc private func openPanelNewDocumentSelected(_ sender: Any) {

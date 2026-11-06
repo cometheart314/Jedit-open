@@ -911,15 +911,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         rebuildNewDocumentSubmenu()
     }
 
-    /// File > New サブメニューを再構築（カスタムプリセットを動的に追加）
+    /// File > 新規ウィンドウ / 新規タブ サブメニューを再構築（カスタムプリセットを動的に追加）
     func rebuildNewDocumentSubmenu() {
         guard let mainMenu = NSApp.mainMenu,
-              let fileMenu = (mainMenu.item(withTitle: "File") ?? mainMenu.item(withTitle: "ファイル"))?.submenu,
-              let newMenuItem = fileMenu.item(withTitle: "New") ?? fileMenu.item(withTitle: "新規"),
-              let newSubmenu = newMenuItem.submenu else {
+              let fileMenu = (mainMenu.item(withTitle: "File") ?? mainMenu.item(withTitle: "ファイル"))?.submenu else {
             return
         }
+        // ローカライズでタイトルが変わるため、識別子で探す
+        func submenu(withIdentifier id: String) -> NSMenu? {
+            fileMenu.items.first { $0.identifier?.rawValue == id }?.submenu
+        }
+        if let windowSubmenu = submenu(withIdentifier: "menu.file.new") {
+            rebuildPresetSubmenu(windowSubmenu,
+                                 presetAction: #selector(newDocumentWithPreset(_:)),
+                                 clipboardAction: #selector(newDocumentFromClipboard(_:)))
+        }
+        if let tabSubmenu = submenu(withIdentifier: "menu.file.newTab") {
+            rebuildPresetSubmenu(tabSubmenu,
+                                 presetAction: #selector(newTabWithPreset(_:)),
+                                 clipboardAction: #selector(newTabFromClipboard(_:)))
+        }
+    }
 
+    /// プリセット一覧のサブメニューを再構築する。
+    /// ビルトイン項目（tag 0, 1, 2）は XIB 定義をそのまま使い（ショートカット設定を
+    /// 保つため作り直さない）、名前だけ更新する。カスタムプリセットとクリップボード項目は作り直す。
+    private func rebuildPresetSubmenu(_ newSubmenu: NSMenu, presetAction: Selector, clipboardAction: Selector) {
         // DocumentPresetManagerからプリセットを取得
         let presets = DocumentPresetManager.shared.presets
 
@@ -942,7 +959,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let preset = presets[index]
             let menuItem = NSMenuItem(
                 title: preset.displayName,
-                action: #selector(newDocumentWithPreset(_:)),
+                action: presetAction,
                 keyEquivalent: ""
             )
             menuItem.tag = index
@@ -954,11 +971,66 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         newSubmenu.addItem(NSMenuItem.separator())
         let clipboardItem = NSMenuItem(
             title: "Clipboard".localized,
-            action: #selector(newDocumentFromClipboard(_:)),
+            action: clipboardAction,
             keyEquivalent: ""
         )
         clipboardItem.target = self
         newSubmenu.addItem(clipboardItem)
+    }
+
+    // MARK: - New Tab
+
+    /// true の間に作成される新規書類は、ウィンドウではなく前面ウィンドウのタブとして開く。
+    private var opensNewDocumentInTab = false
+
+    /// プリセットを使用して新規書類をタブで作成
+    @IBAction func newTabWithPreset(_ sender: NSMenuItem) {
+        opensNewDocumentInTab = true
+        defer { opensNewDocumentInTab = false }
+        newDocumentWithPreset(sender)
+    }
+
+    /// クリップボードの内容から新規書類をタブで作成
+    @IBAction func newTabFromClipboard(_ sender: Any?) {
+        opensNewDocumentInTab = true
+        defer { opensNewDocumentInTab = false }
+        newDocumentFromClipboard(sender)
+    }
+
+    /// 新規タブの合流先となるウィンドウ（前面のエディタウィンドウ）
+    func tabHostWindow() -> NSWindow? {
+        func isHost(_ window: NSWindow?) -> Bool {
+            guard let window = window else { return false }
+            return window.isVisible
+                && window.tabbingMode != .disallowed
+                && window.windowController is EditorWindowController
+        }
+        if isHost(NSApp.mainWindow) { return NSApp.mainWindow }
+        // メインウィンドウがパネル等の場合は、前面から順に最初のエディタウィンドウ
+        return NSApp.orderedWindows.first { isHost($0) }
+    }
+
+    /// ウィンドウコントローラ未作成の書類を表示する。inTab が true なら前面の
+    /// エディタウィンドウのタブとして合流させ、合流先が無ければ通常のウィンドウで開く。
+    /// タブ合流後も showWindows() を呼ぶ（Markdown の再パース等の表示後処理を通すため。
+    /// タブグループ合流済みなのでプリセットのフレームは適用されない）。
+    func showDocument(_ document: NSDocument, inTab: Bool) {
+        if document.windowControllers.isEmpty {
+            document.makeWindowControllers()
+        }
+        if inTab,
+           let host = tabHostWindow(),
+           let newWindow = document.windowControllers.first?.window,
+           newWindow !== host,
+           newWindow.tabbedWindows?.contains(host) != true {
+            host.addTabbedWindow(newWindow, ordered: .above)
+        }
+        document.showWindows()
+    }
+
+    /// 新規書類のウィンドウを表示する。新規タブ指定時は前面ウィンドウのタブとして開く。
+    private func presentNewDocument(_ document: Document) {
+        showDocument(document, inTab: opensNewDocumentInTab)
     }
 
     /// プリセットを使用して新規書類を作成
@@ -989,8 +1061,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 NSDocumentController.shared.addDocument(document)
 
                 // ウィンドウを表示
-                document.makeWindowControllers()
-                document.showWindows()
+                presentNewDocument(document)
 
                 // showWindows()の後にウィンドウフレームを再設定
                 // （showWindows()がウィンドウ位置を変更することがあるため）
@@ -1078,8 +1149,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             document.applyCascadeOffsetToPresetData()
 
             NSDocumentController.shared.addDocument(document)
-            document.makeWindowControllers()
-            document.showWindows()
+            presentNewDocument(document)
 
             // ウィンドウ表示後にコンテンツを設定。
             // 他アプリ (例: ライトモードの Safari) から取得したテキストは黒固定の
@@ -1116,8 +1186,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             document.applyCascadeOffsetToPresetData()
 
             NSDocumentController.shared.addDocument(document)
-            document.makeWindowControllers()
-            document.showWindows()
+            presentNewDocument(document)
 
             // ウィンドウ表示後にコンテンツを設定。
             // 生の String を replaceCharacters で入れると色・フォント属性が付かず、
@@ -1515,10 +1584,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: - NSMenuItemValidation
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(newDocumentWithPreset(_:)) {
+        if menuItem.action == #selector(newDocumentWithPreset(_:))
+            || menuItem.action == #selector(newTabWithPreset(_:)) {
             return true
         }
-        if menuItem.action == #selector(newDocumentFromClipboard(_:)) {
+        if menuItem.action == #selector(newDocumentFromClipboard(_:))
+            || menuItem.action == #selector(newTabFromClipboard(_:)) {
             return clipboardHasPasteableContent()
         }
         if menuItem.action == #selector(showDocumentInfo(_:)) {

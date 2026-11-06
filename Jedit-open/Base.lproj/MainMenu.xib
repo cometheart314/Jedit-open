@@ -67,9 +67,9 @@
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="File" id="bib-Uj-vzu">
                         <items>
-                            <menuItem title="New" image="plus" catalog="system" identifier="menu.file.new" id="Was-JA-tGl">
+                            <menuItem title="New Window" image="plus" catalog="system" identifier="menu.file.new" id="Was-JA-tGl">
                                 <modifierMask key="keyEquivalentModifierMask"/>
-                                <menu key="submenu" title="New" id="new-doc-submenu">
+                                <menu key="submenu" title="New Window" id="new-doc-submenu">
                                     <items>
                                         <menuItem title="Default" keyEquivalent="n" identifier="menu.file.new.default" id="new-default-001">
                                             <connections>
@@ -86,6 +86,31 @@
                                             <modifierMask key="keyEquivalentModifierMask"/>
                                             <connections>
                                                 <action selector="newDocumentWithPreset:" target="Voe-Tx-rLC" id="new-rich-act"/>
+                                            </connections>
+                                        </menuItem>
+                                    </items>
+                                </menu>
+                            </menuItem>
+                            <menuItem title="New Tab" image="plus.square.on.square" catalog="system" identifier="menu.file.newTab" id="newtab-item-001">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <menu key="submenu" title="New Tab" id="newtab-submenu">
+                                    <items>
+                                        <menuItem title="Default" keyEquivalent="n" identifier="menu.file.newTab.default" id="newtab-default-001">
+                                            <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                            <connections>
+                                                <action selector="newTabWithPreset:" target="Voe-Tx-rLC" id="newtab-default-act"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Plain Text" tag="1" identifier="menu.file.newTab.plain" id="newtab-plain-001">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="newTabWithPreset:" target="Voe-Tx-rLC" id="newtab-plain-act"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Rich Text" tag="2" identifier="menu.file.newTab.rich" id="newtab-rich-001">
+                                            <modifierMask key="keyEquivalentModifierMask"/>
+                                            <connections>
+                                                <action selector="newTabWithPreset:" target="Voe-Tx-rLC" id="newtab-rich-act"/>
                                             </connections>
                                         </menuItem>
                                     </items>
