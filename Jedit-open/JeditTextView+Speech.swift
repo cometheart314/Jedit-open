@@ -336,7 +336,7 @@ extension JeditTextView {
 
     /// 「読み上げを停止」アクション。
     override func stopSpeaking(_ sender: Any?) {
-        stopAndCleanupSpeech()
+        stopAndCleanupSpeech(placeCaretAtSpokenEnd: true)
     }
 
     // MARK: - Space Key Pause
@@ -369,6 +369,19 @@ extension JeditTextView {
         ) { [weak self] _ in
             self?.resumeSpeechPausedBySpaceKey()
         }
+        return true
+    }
+
+    // MARK: - Escape Key Cancel
+
+    /// 読み上げ中の ESC キー (修飾キーなし) で読み上げを中止する。処理したなら true。
+    /// 変換中 (marked text あり) は IME の変換取り消しに任せる。
+    /// スペースキーで一時停止中でも中止できる。
+    func handleSpeechCancelKeyDown(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53 else { return false }
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard mods.isEmpty, isSpeechActive, !hasMarkedText() else { return false }
+        stopAndCleanupSpeech(placeCaretAtSpokenEnd: true)
         return true
     }
 
@@ -416,11 +429,32 @@ extension JeditTextView {
     /// 発話を停止し、ハイライトと保持オブジェクトをすべて破棄する。
     /// stopSpeaking → didCancel → 本メソッド の再入を防ぐため synthesizer nil で早期 return。
     /// Pro 提供エンジンが動作中なら、そちらにも停止を伝える。
-    fileprivate func stopAndCleanupSpeech() {
+    /// - Parameter placeCaretAtSpokenEnd: ユーザ操作 (停止メニュー / ESC) で中止したとき true。
+    ///   読み上げ終わった位置 (ハイライト中の語の末尾) にキャレットを置く。
+    ///   読み上げ中にユーザがクリック等で選択を動かしていた場合はそちらを尊重する。
+    fileprivate func stopAndCleanupSpeech(placeCaretAtSpokenEnd: Bool = false) {
         clearSpeechPausedBySpaceKey()
         let provider = FeatureProviderRegistry.shared.speechEngineProvider
         let providerActive = provider?.isSpeaking == true
         guard speechSynthesizer != nil || providerActive else { return }
+
+        // ハイライトと選択の復元で消える前に、読み上げ終わった位置を控えておく。
+        var spokenEnd: Int?
+        if placeCaretAtSpokenEnd, let highlighted = speechHighlightedRange {
+            let current = selectedRange()
+            // 開始時にキャレットを speechBaseLocation に置いており、それが動いていなければ未操作
+            if current.length == 0, current.location == speechBaseLocation {
+                spokenEnd = NSMaxRange(highlighted)
+            }
+        }
+        defer {
+            if let end = spokenEnd, let storage = textStorage {
+                // 復元予定の選択は破棄し、読み上げ位置にキャレットを置く
+                let caret = NSRange(location: min(end, storage.length), length: 0)
+                setSelectedRange(caret)
+                revealRange(caret, minimally: true)
+            }
+        }
 
         if providerActive {
             provider?.stopSpeaking(silently: true)

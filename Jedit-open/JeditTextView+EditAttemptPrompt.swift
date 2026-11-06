@@ -40,6 +40,10 @@ extension JeditTextView {
         if handleSpeechPauseKeyDown(event) {
             return
         }
+        // 読み上げ中の ESC キーは読み上げの中止に使う。
+        if handleSpeechCancelKeyDown(event) {
+            return
+        }
         if let kind = readOnlyEditPromptKind(for: event) {
             presentReadOnlyEditPrompt(kind: kind)
             return
