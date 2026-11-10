@@ -690,7 +690,7 @@ class JeditTextView: NSTextView {
     /// 縦書きは厚みがどの辺に効くかが書字方向と AppKit の内部事情で変わるため、方向を
     /// 決め打ちせず四辺すべてを縮める。判定が厳しくなる方向なので、取りこぼして隠れたまま
     /// になるより安全。
-    private var visibleContentRect: NSRect {
+    var visibleContentRect: NSRect {
         let rect = visibleRect
         guard let scrollView = enclosingScrollView, scrollView.rulersVisible else { return rect }
         let ruler = isVerticalTextLayout ? scrollView.verticalRulerView : scrollView.horizontalRulerView
@@ -851,10 +851,20 @@ class JeditTextView: NSTextView {
     /// `scrollPageDown:` 等のユーザーのスクロール操作を実行中か。
     private var isPerformingScrollCommand = false
 
-    private func performScrollCommand(_ body: () -> Void) {
+    /// ユーザーが明示的に頼んだスクロールを、自動スクロール抑止のガード
+    /// (`scroll(_:)` / `scrollToVisible(_:)`) を素通しにして実行する。
+    /// 選択が既に見えていても表示位置を動かすコマンド (選択を中央へ / 上部へ 等) は
+    /// 必ずこれで包むこと。包まないと「選択が見えているから不要」と捨てられる。
+    func performScrollCommand(_ body: () -> Void) {
         isPerformingScrollCommand = true
         defer { isPerformingScrollCommand = false }
         body()
+    }
+
+    /// 「選択を表示領域の中央へ」。選択が既に見えているときこそ使うコマンドなので、
+    /// 「見えているなら動かさない」ガードの対象外にする。
+    override func centerSelectionInVisibleArea(_ sender: Any?) {
+        performScrollCommand { super.centerSelectionInVisibleArea(sender) }
     }
 
     override func scrollPageDown(_ sender: Any?) {
@@ -969,7 +979,8 @@ class JeditTextView: NSTextView {
     override func scrollToVisible(_ rect: NSRect) -> Bool {
         // scrollRangeToVisible(length>0) の内部処理由来 (super.scrollRangeToVisible の
         // 中から呼ばれる) は通す。これがペースト範囲を見せる本来のスクロールを担う。
-        if isInsideScrollRangeToVisible {
+        // ユーザーが明示的に頼んだスクロール (選択を中央へ 等) も通す。
+        if isInsideScrollRangeToVisible || isPerformingScrollCommand {
             return super.scrollToVisible(rect)
         }
         let selection = selectedRange()
