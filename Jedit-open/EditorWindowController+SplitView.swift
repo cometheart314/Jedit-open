@@ -177,6 +177,62 @@ extension EditorWindowController {
         return total - splitView.dividerThickness
     }
 
+    // MARK: - Selection Sync
+
+    /// スプリット時、操作中のペインの選択範囲をもう一方のペインへ写す予約をする。
+    /// 2 つのペインは同じ textStorage を別々の layoutManager で表示しているので、
+    /// AppKit は選択範囲を共有しない。Jedit Ω と同じく少し遅らせてまとめて写す
+    /// (ドラッグ選択やキーリピート中に毎回写さないため)。
+    internal func scheduleSelectionSyncAcrossPanes() {
+        guard splitMode != .none, !isSyncingSelectionAcrossPanes else { return }
+        selectionSyncWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.syncSelectionAcrossPanes()
+        }
+        selectionSyncWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: workItem)
+    }
+
+    private func syncSelectionAcrossPanes() {
+        selectionSyncWorkItem = nil
+        guard splitMode != .none, !isSettingUpSplit,
+              let source = focusedOrLastFocusedTextView(),
+              let sourceLayoutManager = source.layoutManager else { return }
+
+        // 変換中 (未確定文字あり) は選択範囲が確定していないので、確定後にやり直す
+        if source.hasMarkedText() {
+            scheduleSelectionSyncAcrossPanes()
+            return
+        }
+
+        // 編集で相手ペインの選択範囲がずれた場合も、基準は常に操作中のペイン。
+        // ページ表示ではペイン内の全ページが layoutManager (＝選択範囲) を共有するので、
+        // layoutManager ごとに 1 回設定すれば足りる。
+        let ranges = source.selectedRanges
+        let affinity = source.selectionAffinity
+        isSyncingSelectionAcrossPanes = true
+        defer { isSyncingSelectionAcrossPanes = false }
+        // 通常表示は各ペインの documentView、ページ表示は各ペインの先頭ページ。
+        let candidates: [NSTextView?] = [
+            scrollView1?.documentView as? NSTextView,
+            scrollView2?.documentView as? NSTextView,
+            textViews1.first,
+            textViews2.first
+        ]
+        var doneLayoutManagers: [NSLayoutManager] = [sourceLayoutManager]
+        for case let target? in candidates {
+            guard let layoutManager = target.layoutManager,
+                  !doneLayoutManagers.contains(where: { $0 === layoutManager }),
+                  target.textStorage === source.textStorage else { continue }
+            doneLayoutManagers.append(layoutManager)
+            guard target.selectedRanges != ranges else { continue }
+            let jeditTarget = target as? JeditTextView
+            jeditTarget?.isMirroringSelection = true
+            target.setSelectedRanges(ranges, affinity: affinity, stillSelecting: false)
+            jeditTarget?.isMirroringSelection = false
+        }
+    }
+
     // MARK: - NSSplitViewDelegate
 
     func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {

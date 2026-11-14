@@ -457,6 +457,7 @@ extension EditorWindowController {
         guard let textView = notification.object as? NSTextView else { return }
         updateRulerCaretPosition(for: textView)
         scheduleStatisticsUpdate()
+        scheduleSelectionSyncAcrossPanes()
     }
 
     /// ルーラー上のキャレット位置インジケータを更新

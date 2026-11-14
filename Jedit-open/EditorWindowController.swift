@@ -231,6 +231,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // 保留中の統計計算をキャンセル
         statisticsWorkItem?.cancel()
         statisticsWorkItem = nil
+        selectionSyncWorkItem?.cancel()
+        selectionSyncWorkItem = nil
         // KVO observerを解除
         if let contentView = self.window?.contentView {
             contentView.removeObserver(self, forKeyPath: "effectiveAppearance")
@@ -3667,6 +3669,10 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     /// 統計計算をスケジュールするための DispatchWorkItem（coalescing 用）
     var statisticsWorkItem: DispatchWorkItem?
+    /// スプリット時にペイン間で選択範囲を揃える処理の予約 (デバウンス用)
+    var selectionSyncWorkItem: DispatchWorkItem?
+    /// 選択範囲を相手ペインへ写している最中 (相手ペインからの通知で再予約しないため)
+    var isSyncingSelectionAcrossPanes = false
 
     // MARK: - Find Bar — see EditorWindowController+FindBar.swift
 }

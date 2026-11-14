@@ -66,6 +66,10 @@ class JeditTextView: NSTextView {
     /// 全選択すると 1 回約 50ms × 4 で、選択の表示が目に見えて遅れていた。
     static let deferredSelectionUpdateThreshold = 50_000
 
+    /// スプリットの相手ペインの選択範囲を写している最中。ユーザー操作でも
+    /// 不審なジャンプでもないので、位置ジャンプの診断ログから除外する。
+    var isMirroringSelection = false
+
     /// 大きな選択の変更中 (super.setSelectedRanges の中) は更新を保留する
     private var isDeferringSelectionUpdates = false
     private var pendingRulerUpdate = false
@@ -481,7 +485,7 @@ class JeditTextView: NSTextView {
         // (「開いただけでカーソルが前回の比較位置へ飛び、閉じる時に保存されて蘇る」
         //  問題の調査。TestFlight ユーザーログで機構は確定済みだが発火元が未特定。
         //  ユーザーのクリック/キー操作由来は currentEvent で除外する。確定後に削除予定)
-        if !stillSelecting,
+        if !stillSelecting, !isMirroringSelection,
            let newLoc = ranges.first?.rangeValue.location,
            abs(newLoc - selectedRange().location) > 500 {
             let ev = NSApp.currentEvent
