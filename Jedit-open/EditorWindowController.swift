@@ -1445,6 +1445,17 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     }
 
     func setupTextViews(with textStorage: NSTextStorage) {
+        // プレーンテキストの入力属性 (フォント・文字色・段落スタイル) を、作り直す前の
+        // テキストビューから控えておく。作りたてのテキストビューの typingAttributes は
+        // Helvetica 12 で、プレーンテキスト (isRichText = false) ではカーソルを動かしても
+        // 本文の属性に更新されない。引き継がないと、スプリットや表示モードの切り替えの
+        // あとに入力した文字が Helvetica になる。
+        let inheritedTypingAttributes: [NSAttributedString.Key: Any]? = {
+            guard textDocument?.documentType == .plain else { return nil }
+            let oldTextView = (scrollView1?.documentView as? JeditTextView) ?? textViews1.first
+            return oldTextView?.typingAttributes
+        }()
+
         // 既存のtextViewのインスペクターバーを閉じる
         if let scrollView = scrollView1,
            let textView = scrollView.documentView as? NSTextView {
@@ -1556,6 +1567,17 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             applyLineWrapMode(updatePresetData: false)
         case .page:
             setupPageMode(with: textStorage)
+        }
+
+        // 控えておいた入力属性を新しいテキストビューへ引き継ぐ
+        if let inheritedTypingAttributes {
+            let newTextViews: [NSTextView?] = [
+                scrollView1?.documentView as? NSTextView,
+                scrollView2?.documentView as? NSTextView
+            ] + textViews1 + textViews2
+            for case let textView? in newTextViews {
+                textView.typingAttributes = inheritedTypingAttributes
+            }
         }
 
         // モード切り替え後にInspector barとルーラーの状態を確実に反映
