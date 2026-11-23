@@ -124,9 +124,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     // 直前の分割比率（第1ペインの割合）。解除→再分割で復元する。未分割なら nil
     var lastVerticalSplitRatio: CGFloat?    // 左右分割
     var lastHorizontalSplitRatio: CGFloat?  // 上下分割
-    /// 分割操作のたびに進める世代番号。表示位置の復元 (applySplitAnchor) が、
-    /// あとから行われた分割操作に追い越されたら打ち切るために使う。
-    var splitAnchorGeneration: Int = 0
+    /// 分割・拡大縮小のたびに進める世代番号。表示位置の復元 (applyViewAnchors) が、
+    /// あとから行われた操作に追い越されたら打ち切るために使う。
+    var viewAnchorGeneration: Int = 0
 
     // 表示モード
     var displayMode: DisplayMode = .continuous
@@ -2730,21 +2730,30 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     // MARK: - Zoom Actions
 
+    // 倍率を変えても、表示領域の上端 (縦書きは右端) にあった行を同じ位置に保つ
+    // (performZoomKeepingTopLine 参照)。
+
     @IBAction func zoomIn(_ sender: Any?) {
-        scrollView1?.zoomIn()
-        scrollView2?.zoomIn()
+        performZoomKeepingTopLine {
+            scrollView1?.zoomIn()
+            scrollView2?.zoomIn()
+        }
         updatePresetDataScale()
     }
 
     @IBAction func zoomOut(_ sender: Any?) {
-        scrollView1?.zoomOut()
-        scrollView2?.zoomOut()
+        performZoomKeepingTopLine {
+            scrollView1?.zoomOut()
+            scrollView2?.zoomOut()
+        }
         updatePresetDataScale()
     }
 
     @IBAction func resetZoom(_ sender: Any?) {
-        scrollView1?.resetZoom()
-        scrollView2?.resetZoom()
+        performZoomKeepingTopLine {
+            scrollView1?.resetZoom()
+            scrollView2?.resetZoom()
+        }
         updatePresetDataScale()
     }
 

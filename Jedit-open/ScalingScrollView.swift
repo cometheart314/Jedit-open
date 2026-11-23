@@ -853,7 +853,15 @@ class ScalingScrollView: NSScrollView {
 
 extension ScalingScrollView: ScaleMenuDelegate {
     func scaleMenuDidSelectScale(_ scale: Int) {
-        setZoomLevel(CGFloat(scale) / 100.0)
+        // 書類ウインドウでは、倍率を変えても上端の行を保つ
+        // (EditorWindowController.performZoomKeepingTopLine 参照)
+        if let controller = window?.windowController as? EditorWindowController {
+            controller.performZoomKeepingTopLine {
+                setZoomLevel(CGFloat(scale) / 100.0)
+            }
+        } else {
+            setZoomLevel(CGFloat(scale) / 100.0)
+        }
     }
 }
 
