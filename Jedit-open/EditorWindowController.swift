@@ -1499,16 +1499,16 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         }
 
         // レイアウト関連の状態をリセット（ページ追加クールダウン等）
-        layoutCooldownUntil = nil
-        layoutCheckWorkItem?.cancel()
-        layoutCheckWorkItem = nil
+        layoutCooldownUntil.removeAll()
+        layoutCheckWorkItem.values.forEach { $0.cancel() }
+        layoutCheckWorkItem.removeAll()
         isUpdatingPages = false
         isAddingPage = false
         // 予約済み addPage の解除。ブロック自体はキャンセルできないが、
         // addPage 側の isCurrentLayoutManager ガードで空振りになる。
         // フラグを残すと以降のページ追加が永久に抑止されるためここでリセットする。
-        isAddPageScheduled = false
-        lastAddPageLayoutedChar = -1
+        isAddPageScheduled.removeAll()
+        lastAddPageLayoutedChar.removeAll()
         // container の charRange キャッシュも古い layoutManager のものは無効
         lastContainerCharRanges.removeAll()
 
@@ -3413,15 +3413,21 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     var isChangingLayoutOrientation: Bool = false
     // 遅延削除中フラグ
     private var isDelayedRemoveScheduled: Bool = false
+    // 以下 4 つはペイン (layoutManager) ごとに持つ。スプリット時は 2 つの layoutManager が
+    // 同じ本文を並行してレイアウトするので、共有すると片方の進み具合がもう片方の
+    // 判定に混ざる。実際、1 つ目のペインが記録した「レイアウト済み位置」と 2 つ目の
+    // ペインの位置が (同じ本文・同じ推定ページ数なので) 一致し、2 つ目が「進捗なし」と
+    // 誤判定されてページ追加が止まり、推定ページ数より後ろのページが作られなかった。
+    //
     // レイアウトチェックのワークアイテム（デバウンス用）
-    private var layoutCheckWorkItem: DispatchWorkItem?
+    private var layoutCheckWorkItem: [ScrollViewTarget: DispatchWorkItem] = [:]
     // レイアウト完了後のクールダウン期間終了時刻
-    var layoutCooldownUntil: Date?
+    var layoutCooldownUntil: [ScrollViewTarget: Date] = [:]
     // 前回 addPage 時点でレイアウト済みだった文字位置
     // （進捗せずに addPage が繰り返されるのを検出して無限ループを防ぐ安全網）
-    var lastAddPageLayoutedChar: Int = -1
+    var lastAddPageLayoutedChar: [ScrollViewTarget: Int] = [:]
     // addPage が非同期スケジュール済みかどうか（多重登録防止）
-    var isAddPageScheduled: Bool = false
+    var isAddPageScheduled: Set<ScrollViewTarget> = []
 
     // 各 container の前回 layoutFinished 時の charRange キャッシュ
     // (キーは container を保持する layoutManager のオブジェクト ID)
@@ -3462,7 +3468,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // 最後のコンテナでレイアウトが完了していない場合、新しいページを追加
             if isLastContainerInLM && !layoutFinishedFlag {
                 // クールダウン期間中はページ追加をスキップ
-                if let cooldownUntil = layoutCooldownUntil, Date() < cooldownUntil {
+                if let cooldownUntil = layoutCooldownUntil[target], Date() < cooldownUntil {
                     return
                 }
 
@@ -3482,28 +3488,28 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
                         // すべてのテキストがレイアウト済みならクールダウンを設定
                         if lastLayoutedChar >= totalCharacters {
-                            layoutCooldownUntil = Date().addingTimeInterval(0.5)
-                            lastAddPageLayoutedChar = -1
+                            layoutCooldownUntil[target] = Date().addingTimeInterval(0.5)
+                            lastAddPageLayoutedChar[target] = nil
                             return
                         }
 
                         // 前回 addPage 時から進捗しているかを確認（無限ループ防止の安全網）
-                        if lastAddPageLayoutedChar >= lastLayoutedChar {
-                            layoutCooldownUntil = Date().addingTimeInterval(0.5)
-                            lastAddPageLayoutedChar = -1
+                        if (lastAddPageLayoutedChar[target] ?? -1) >= lastLayoutedChar {
+                            layoutCooldownUntil[target] = Date().addingTimeInterval(0.5)
+                            lastAddPageLayoutedChar[target] = nil
                             return
                         }
-                        lastAddPageLayoutedChar = lastLayoutedChar
+                        lastAddPageLayoutedChar[target] = lastLayoutedChar
 
                         // addPage をデリゲート内で同期的に呼ぶと、addPage 中のプロパティ設定
                         // （isSelectable 等）が setNeedsDisplayInRect 経由で fill-holes を
                         // 再帰的に走らせ、NSLayoutManager の外側ループが進捗ゼロで
                         // 回り続けてフリーズする。次のランループに defer することで断ち切る。
-                        if !isAddPageScheduled {
-                            isAddPageScheduled = true
+                        if !isAddPageScheduled.contains(target) {
+                            isAddPageScheduled.insert(target)
                             DispatchQueue.main.async { [weak self] in
                                 guard let self = self else { return }
-                                self.isAddPageScheduled = false
+                                self.isAddPageScheduled.remove(target)
                                 self.addPage(to: layoutManager, in: scrollView, for: target)
                             }
                         }
@@ -3519,19 +3525,19 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // レイアウトが完了した場合、ページ数を確定し、フレームを更新
         if layoutFinishedFlag {
             // レイアウト完了時は進捗トラッカーをリセット
-            lastAddPageLayoutedChar = -1
+            lastAddPageLayoutedChar[target] = nil
             // 再入防止（ここに到達した場合は isUpdatingPages は false）
             isUpdatingPages = true
             defer {
                 isUpdatingPages = false
                 // 処理完了後、遅延チェックをスケジュール（デバウンス：毎回リセット）
-                layoutCheckWorkItem?.cancel()
+                layoutCheckWorkItem[target]?.cancel()
                 let workItem = DispatchWorkItem { [weak self] in
-                    self?.layoutCheckWorkItem = nil
-                    self?.layoutCooldownUntil = nil  // クールダウンをクリア
+                    self?.layoutCheckWorkItem[target] = nil
+                    self?.layoutCooldownUntil[target] = nil  // クールダウンをクリア
                     self?.checkForLayoutIssues(layoutManager: layoutManager, scrollView: scrollView, target: target)
                 }
-                layoutCheckWorkItem = workItem
+                layoutCheckWorkItem[target] = workItem
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
             }
 
@@ -3547,7 +3553,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             }
             // すべてレイアウト済みならクールダウンを設定
             if totalLayoutedChars >= textLength {
-                layoutCooldownUntil = Date().addingTimeInterval(0.5)
+                layoutCooldownUntil[target] = Date().addingTimeInterval(0.5)
             }
 
             // ページ数を確定

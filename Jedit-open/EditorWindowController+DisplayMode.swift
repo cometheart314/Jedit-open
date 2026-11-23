@@ -237,7 +237,7 @@ extension EditorWindowController {
             for layoutManager in textStorage.layoutManagers {
                 layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
             }
-            lastAddPageLayoutedChar = -1
+            lastAddPageLayoutedChar.removeAll()
 
             // ③ ページフレームを更新（余剰ページは後続の checkForLayoutIssues で除去される）
             if displayMode == .page {
