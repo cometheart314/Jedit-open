@@ -124,6 +124,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     // 直前の分割比率（第1ペインの割合）。解除→再分割で復元する。未分割なら nil
     var lastVerticalSplitRatio: CGFloat?    // 左右分割
     var lastHorizontalSplitRatio: CGFloat?  // 上下分割
+    /// 分割操作のたびに進める世代番号。表示位置の復元 (applySplitAnchor) が、
+    /// あとから行われた分割操作に追い越されたら打ち切るために使う。
+    var splitAnchorGeneration: Int = 0
 
     // 表示モード
     var displayMode: DisplayMode = .continuous
@@ -2600,6 +2603,12 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             configureHeaderFooter(for: pagesView)
             pagesView.needsDisplay = true
         }
+    }
+
+    /// 次の 1 回だけ、縦書きページ表示の「先頭ページへスクロール」を止める。
+    /// 分割操作で表示位置を引き継ぐとき、引き継いだ位置を上書きされないために使う。
+    func skipNextScrollToFirstPageForVerticalLayout() {
+        isRestoringInitialScrollPosition = true
     }
 
     /// 縦書き時に1ページ目（右端）にスクロール

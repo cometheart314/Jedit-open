@@ -306,7 +306,7 @@ extension EditorWindowController {
     }
 
     /// 現在表示されているルーラーが占める厚み。非表示なら 0。
-    private func visibleRulerThickness(of scrollView: NSScrollView) -> CGFloat {
+    internal func visibleRulerThickness(of scrollView: NSScrollView) -> CGFloat {
         guard scrollView.rulersVisible else { return 0 }
         let ruler = isVerticalLayout ? scrollView.verticalRulerView : scrollView.horizontalRulerView
         return ruler?.requiredThickness ?? 0
