@@ -45,7 +45,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     private let replaceRow = NSView()
 
     // Find row
-    private let searchField = NSSearchField()
+    private let searchField: NSSearchField = FindSearchField()
     private let insertPatternButton = NSButton()
     private let previousButton = NSButton()
     private let nextButton = NSButton()
@@ -58,7 +58,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     private let doneButton = NSButton()
 
     // Replace row
-    private let replaceField = NSTextField()
+    private let replaceField: NSTextField = FindReplaceField()
     private let replaceButton = NSButton()
     private let replaceInSelectionButton = NSButton()
     private let replaceAllButton = NSButton()
@@ -1681,5 +1681,80 @@ enum RegexHelpPresenter {
             }
             string.addAttribute(.foregroundColor, value: headerText, range: range)
         }
+    }
+}
+
+// MARK: - 検索／置換フィールドのペースト処理
+
+/// 検索・置換フィールド用のフィールドエディタ。
+///
+/// 標準のフィールドエディタは、ペーストされた文字列に含まれる改行をスペースへ
+/// 置き換える。行を丸ごとコピーした文字列 (末尾に改行が付く) をペーストすると
+/// 末尾に見えないスペースが残り、検索が一致しなくなる。
+/// ここではペースト時に前後の改行を取り除き、途中の改行だけを従来どおり
+/// スペースへ置き換える。
+final class FindFieldEditor: NSTextView {
+
+    /// ペースト文字列を検索フィールド向けに整える。
+    /// 前後の改行は捨て、途中の改行 (CRLF は 1 つとして) はスペースにする。
+    static func sanitizedForFindField(_ string: String) -> String {
+        let trimmed = string.trimmingCharacters(in: .newlines)
+        guard trimmed.rangeOfCharacter(from: .newlines) != nil else { return trimmed }
+        return trimmed
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
+    }
+
+    override func paste(_ sender: Any?) {
+        guard let string = NSPasteboard.general.string(forType: .string),
+              string.rangeOfCharacter(from: .newlines) != nil else {
+            super.paste(sender)
+            return
+        }
+        insertText(Self.sanitizedForFindField(string), replacementRange: selectedRange())
+    }
+}
+
+/// `FindFieldEditor` を 1 つ生成して使い回すためのホルダー。
+private final class FindFieldEditorProvider {
+    private lazy var editor: FindFieldEditor = {
+        let editor = FindFieldEditor(frame: .zero)
+        editor.isFieldEditor = true
+        return editor
+    }()
+
+    func fieldEditor() -> NSTextView { editor }
+}
+
+/// ペースト時に前後の改行を取り除く検索フィールド。
+final class FindSearchField: NSSearchField {
+    override class var cellClass: AnyClass? {
+        get { FindSearchFieldCell.self }
+        set { }
+    }
+}
+
+final class FindSearchFieldCell: NSSearchFieldCell {
+    private let editorProvider = FindFieldEditorProvider()
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        editorProvider.fieldEditor()
+    }
+}
+
+/// ペースト時に前後の改行を取り除く置換フィールド。
+final class FindReplaceField: NSTextField {
+    override class var cellClass: AnyClass? {
+        get { FindReplaceFieldCell.self }
+        set { }
+    }
+}
+
+final class FindReplaceFieldCell: NSTextFieldCell {
+    private let editorProvider = FindFieldEditorProvider()
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        editorProvider.fieldEditor()
     }
 }
