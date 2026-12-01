@@ -1693,7 +1693,7 @@ enum RegexHelpPresenter {
 /// 末尾に見えないスペースが残り、検索が一致しなくなる。
 /// ここではペースト時に前後の改行を取り除き、途中の改行だけを従来どおり
 /// スペースへ置き換える。
-final class FindFieldEditor: NSTextView {
+final class FindFieldEditor: LiteralSearchTextView {
 
     /// ペースト文字列を検索フィールド向けに整える。
     /// 前後の改行は捨て、途中の改行 (CRLF は 1 つとして) はスペースにする。
@@ -1721,10 +1721,87 @@ private final class FindFieldEditorProvider {
     private lazy var editor: FindFieldEditor = {
         let editor = FindFieldEditor(frame: .zero)
         editor.isFieldEditor = true
+        editor.disableAutomaticSubstitutionsForSearchField()
         return editor
     }()
 
     func fieldEditor() -> NSTextView { editor }
+}
+
+/// 検索・置換の欄に使うテキストビュー。自動置換 (スマート引用符・スマートダッシュ・
+/// テキスト置換・スペルの自動修正) を常にオフに固定する。
+///
+/// 欄に入れた文字はそのまま検索・置換に使われるべきなので、この欄では自動置換は
+/// 働かない。編集メニューの「自動置換」はフォーカスのあるテキストビューに届くので、
+/// 欄にカーソルがある間は 4 項目をチェックなしのグレーアウトで見せ、
+/// トグルも setter も受け付けない。書類の設定は、書類にカーソルを置いて切り替える。
+/// XIB (マルチファイル検索) からはモジュール指定なしで参照するので @objc 名を固定する。
+@objc(LiteralSearchTextView)
+class LiteralSearchTextView: NSTextView {
+
+    override var isAutomaticQuoteSubstitutionEnabled: Bool {
+        get { super.isAutomaticQuoteSubstitutionEnabled }
+        set { super.isAutomaticQuoteSubstitutionEnabled = false }
+    }
+
+    override var isAutomaticDashSubstitutionEnabled: Bool {
+        get { super.isAutomaticDashSubstitutionEnabled }
+        set { super.isAutomaticDashSubstitutionEnabled = false }
+    }
+
+    override var isAutomaticTextReplacementEnabled: Bool {
+        get { super.isAutomaticTextReplacementEnabled }
+        set { super.isAutomaticTextReplacementEnabled = false }
+    }
+
+    override var isAutomaticSpellingCorrectionEnabled: Bool {
+        get { super.isAutomaticSpellingCorrectionEnabled }
+        set { super.isAutomaticSpellingCorrectionEnabled = false }
+    }
+
+    private static let lockedActions: Set<Selector> = [
+        #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)),
+        #selector(NSTextView.toggleAutomaticDashSubstitution(_:)),
+        #selector(NSTextView.toggleAutomaticTextReplacement(_:)),
+        #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)),
+    ]
+
+    override func toggleAutomaticQuoteSubstitution(_ sender: Any?) {}
+    override func toggleAutomaticDashSubstitution(_ sender: Any?) {}
+    override func toggleAutomaticTextReplacement(_ sender: Any?) {}
+    override func toggleAutomaticSpellingCorrection(_ sender: Any?) {}
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action, Self.lockedActions.contains(action) else {
+            return super.validateMenuItem(menuItem)
+        }
+        menuItem.state = .off
+        return false
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let action = item.action, Self.lockedActions.contains(action) else {
+            return super.validateUserInterfaceItem(item)
+        }
+        (item as? NSMenuItem)?.state = .off
+        return false
+    }
+}
+
+extension NSTextView {
+    /// 検索・置換の欄として使うテキストビューの自動置換をすべて切る。
+    ///
+    /// 何も指定しない NSTextView は、スマート引用符とスマートダッシュの初期値を
+    /// システム設定 (キーボード > テキスト入力) から引き継ぐ。編集メニューの
+    /// 「自動置換」は書類のテキストビューしか切り替えないので、そちらをオフにしていても
+    /// 検索・置換の欄では " が “ ” に化けてしまう。欄に入れた文字はそのまま
+    /// 検索・置換に使われるべきなので、設定に関わらず常に切る。
+    func disableAutomaticSubstitutionsForSearchField() {
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+    }
 }
 
 /// ペースト時に前後の改行を取り除く検索フィールド。

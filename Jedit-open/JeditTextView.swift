@@ -1717,7 +1717,9 @@ class JeditTextView: NSTextView {
 
         // Substitution actions that respect "Rich Text Only" setting
         // When "Following Substitutions Enabled Only in Rich Text" is ON and this is plain text,
-        // show these items as unchecked (but still enabled)
+        // show these items as unchecked and disabled.
+        // 選べるままにしておくと、プレーンテキストでは何も起きないのに保存される設定値だけが
+        // 反転し、リッチテキスト書類の設定を意図せず変えてしまう。効かない項目は選べなくする。
         if richTextSubstitutionsOnly && isPlainText {
             switch action {
             case #selector(toggleAutomaticQuoteSubstitution(_:)),
@@ -1725,7 +1727,7 @@ class JeditTextView: NSTextView {
                  #selector(toggleAutomaticTextReplacement(_:)),
                  #selector(toggleAutomaticSpellingCorrection(_:)):
                 menuItem.state = .off
-                return true
+                return false
             default:
                 break
             }
