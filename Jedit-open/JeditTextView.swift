@@ -147,11 +147,15 @@ class JeditTextView: NSTextView {
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
         updateWritingToolsBehaviorForDocumentSize()
+        // 既定値を setter に通して、選択中の文字色の上書きを外す
+        selectedTextAttributes = selectedTextAttributes
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         updateWritingToolsBehaviorForDocumentSize()
+        // 既定値を setter に通して、選択中の文字色の上書きを外す
+        selectedTextAttributes = selectedTextAttributes
     }
 
     /// この文字数を超える書類では Writing Tools を無効化する。
@@ -162,6 +166,21 @@ class JeditTextView: NSTextView {
     /// 張り付き、ビーチボールでフリーズするため、大きな書類でのみ無効化する。
     /// (.limited ではアフォーダンス計算は止まらないため .none にする必要がある。)
     static let writingToolsDisableThreshold = 50_000
+
+    /// 選択範囲の属性。文字色の上書きは常に外す。
+    ///
+    /// AppKit の既定値には背景色のほかに文字色 (selectedTextColor) が入っている。
+    /// プレーンテキストのビューではこれが実際に使われ、選択した部分だけ
+    /// 書類の文字色や構文カラーリングが消えて既定の色になる。背景色だけを残して、
+    /// 選択中も文字の色がそのまま見えるようにする (リッチテキストと同じ見え方)。
+    override var selectedTextAttributes: [NSAttributedString.Key: Any] {
+        get { super.selectedTextAttributes }
+        set {
+            var attributes = newValue
+            attributes.removeValue(forKey: .foregroundColor)
+            super.selectedTextAttributes = attributes
+        }
+    }
 
     /// 書類サイズに応じて writingToolsBehavior を更新する。閾値超で .none、
     /// 通常サイズでは .complete (システム標準のインライン体験をそのまま使う)。
