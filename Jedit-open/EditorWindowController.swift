@@ -2965,8 +2965,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 // 固定幅を1行の高さとする（文字数から計算）
                 // fixedWidthモードではlineFragmentPaddingを0にして正確な文字数で折り返す
                 textContainer.lineFragmentPadding = 0
-                // containerInset.height分を加算してルーラー上で正確に指定文字数位置で折り返す
-                lineHeight = getFixedWrapWidthInPoints() + containerInset.height
+                // 行の長さは指定文字数ちょうど。containerInset (上下の余白) はコンテナの外側に
+                // 付くので、ここで足すと指定より余白ぶん長い行になる。
+                lineHeight = getFixedWrapWidthInPoints()
             }
 
             if lineHeight > 0 {

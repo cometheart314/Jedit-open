@@ -282,10 +282,12 @@ class Document: NSDocument {
     // → Moved to Document+AppleScript.swift
 
     var documentType: NSAttributedString.DocumentType = .plain
-    // textView の textContainerInset に適用される。
-    // JeditΩ はデフォルト 0 で、行末とウィンドウ枠の隙間は lineFragmentPadding (5pt) のみ。
-    // Jedit も同じ挙動にするため 0 にしている。
-    var containerInset = NSSize(width: 0, height: 0)
+    // textView の textContainerInset に適用される (ウィンドウ表示のみ。ページ表示は 0 固定)。
+    // JeditΩ と同じ値 (JOWindowController の setTextContainerInset:NSMakeSize(0.0, 5.0))。
+    //   width  = 0: 左右はウィンドウ枠との隙間を lineFragmentPadding (5pt) だけにする。
+    //   height = 5: 上下に 5pt 空ける。0 だと 1 行目がルーラーやウィンドウ枠に貼り付いて窮屈に見える。
+    // 縦書きでも height はビューの上下 (= 行頭・行末側) に効く。
+    var containerInset = NSSize(width: 0, height: 5)
 
     /// ドキュメントのエンコーディング（プレーンテキスト用）
     var documentEncoding: String.Encoding = .utf8

@@ -242,7 +242,10 @@ extension EditorWindowController {
         if isRulerVisible {
             let ruler = isVerticalLayout ? scrollView.verticalRulerView : scrollView.horizontalRulerView
             if let ruler = ruler {
-                ruler.originOffset = textDocument?.containerInset.width ?? 0
+                // ルーラーの 0 をテキストコンテナの端に合わせる。縦書きの縦ルーラーでは
+                // 上下の余白 (height)、横書きの横ルーラーでは左右の余白 (width) がずれ量になる。
+                let inset = textDocument?.containerInset ?? .zero
+                ruler.originOffset = isVerticalLayout ? inset.height : inset.width
                 ruler.clientView = textView
                 // ルーラーの単位を設定
                 configureRulerUnit(ruler)
