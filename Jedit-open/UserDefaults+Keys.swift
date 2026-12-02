@@ -112,6 +112,8 @@ extension UserDefaults {
         static let findUseRegex = "findUseRegex"
         static let findWholeWord = "findWholeWord"
         static let findWrapAround = "findWrapAround"
+        static let findFieldFontName = "findFieldFontName"
+        static let findFieldFontSize = "findFieldFontSize"
     }
 
     /// スケールメニューのデフォルト値

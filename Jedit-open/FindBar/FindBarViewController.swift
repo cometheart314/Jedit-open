@@ -83,8 +83,19 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     /// 置換フィールドの leading 制約。検索フィールドのテキスト位置（虫眼鏡アイコン分内側）に
     /// 揃えるため、レイアウト時に動的に更新する。
     private var replaceFieldLeadingConstraint: NSLayoutConstraint!
-    private static let findRowHeight: CGFloat = 28
-    private static let replaceRowHeight: CGFloat = 28
+    /// 行の高さの下限。標準のフォントではこの値になる。
+    private static let minimumRowHeight: CGFloat = 28
+    /// 入力欄の上下に空ける余白 (行の高さ = 入力欄の高さ + これ)。
+    private static let fieldVerticalMargin: CGFloat = 6
+    /// 行の高さ。検索欄のフォント設定 (FindFieldFont) で大きな文字が選ばれると広がる。
+    private var findRowHeight: CGFloat = FindBarViewController.minimumRowHeight
+    private var replaceRowHeight: CGFloat = FindBarViewController.minimumRowHeight
+    private var findRowHeightConstraint: NSLayoutConstraint!
+    /// 入力欄の高さ。標準の高さに収まらないフォントのときだけ有効にする。
+    private var searchFieldHeightConstraint: NSLayoutConstraint!
+    private var replaceFieldHeightConstraint: NSLayoutConstraint!
+    /// 適用済みのフォント設定。UserDefaults の無関係な変更を読み飛ばすのに使う。
+    private var appliedFieldFontSignature: String?
     private static let verticalPadding: CGFloat = 4
 
     // MARK: - Text Change Observation
@@ -128,6 +139,13 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             self,
             selector: #selector(handleSearchHistoryDidChange(_:)),
             name: SearchHistoryManager.historyDidChangeNotification,
+            object: nil
+        )
+        // 検索欄のフォント設定 (設定 > 一般 > 詳細) の変更に追従する
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleUserDefaultsDidChange(_:)),
+            name: UserDefaults.didChangeNotification,
             object: nil
         )
     }
@@ -761,6 +779,8 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         guard let field = obj.object as? NSControl else { return }
 
         if field === searchField {
+            // 自前描画のプレースホルダは、空になった/文字が入った瞬間に描き直す必要がある
+            searchField.needsDisplay = true
             updateSearchFieldAppearance()
             scheduleIncrementalSearch()
         } else if field === replaceField {
@@ -1062,6 +1082,19 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         }
     }
 
+    /// 入力欄にカーソルが入った直後に、正規表現のカラーリングを付け直す。
+    ///
+    /// 編集を始めるとフィールドエディタには欄の文字列が素のまま (色なしで) 入る。
+    /// 色は文字を打つかフォーカスを外すまで付け直されないので、クリックや Tab で
+    /// 欄を移っただけだとモノクロになる。フィールドエディタの準備が済んでから
+    /// 色を乗せるため、次のランループに回す。
+    private func recolorAfterBeginEditing() {
+        guard findEngine.options.useRegex else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.updateSearchFieldAppearance()
+        }
+    }
+
     private func updateSearchFieldAppearance() {
         searchField.wantsLayer = true
 
@@ -1142,7 +1175,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     }
 
     private func updateReplaceRowVisibility(animated: Bool) {
-        let targetHeight = isReplaceMode ? Self.replaceRowHeight : 0
+        let targetHeight = isReplaceMode ? replaceRowHeight : 0
 
         if animated {
             NSAnimationContext.runAnimationGroup { context in
@@ -1150,14 +1183,14 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 replaceRowHeightConstraint.animator().constant = targetHeight
                 barHeightConstraint.animator().constant = isReplaceMode
-                    ? Self.findRowHeight + Self.replaceRowHeight + Self.verticalPadding * 3
-                    : Self.findRowHeight + Self.verticalPadding * 2
+                    ? findRowHeight + replaceRowHeight + Self.verticalPadding * 3
+                    : findRowHeight + Self.verticalPadding * 2
             }
         } else {
             replaceRowHeightConstraint.constant = targetHeight
             barHeightConstraint.constant = isReplaceMode
-                ? Self.findRowHeight + Self.replaceRowHeight + Self.verticalPadding * 3
-                : Self.findRowHeight + Self.verticalPadding * 2
+                ? findRowHeight + replaceRowHeight + Self.verticalPadding * 3
+                : findRowHeight + Self.verticalPadding * 2
         }
 
         replaceRow.isHidden = !isReplaceMode
@@ -1196,6 +1229,20 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
     // MARK: - Private: Setup UI
 
+    /// 入力欄を「1 行・横スクロール」にする。
+    ///
+    /// セルを独自クラス (FindSearchFieldCell / FindReplaceFieldCell) に差し替えると
+    /// NSCell の既定値に戻り、スクロールしない欄になる。そのままだと欄より長い文字列は
+    /// 見えない 2 行目以降へ折り返され、表示も編集もできない部分ができる。
+    private static func makeSingleLineScrollable(_ field: NSTextField) {
+        guard let cell = field.cell else { return }
+        cell.wraps = false
+        cell.isScrollable = true
+        // usesSingleLineMode は立てない。立てると、編集していないときの文字の縦位置が
+        // 独自の計算になり、背の高い欄 (大きなフォント) では文字が上へずれて枠からはみ出す。
+        // 編集中 (フィールドエディタ) とも位置が食い違う。
+    }
+
     private func setupFindRow() {
         findRow.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(findRow)
@@ -1206,7 +1253,11 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
         searchField.sendsWholeSearchString = false
-        searchField.font = NSFont.systemFont(ofSize: 14)
+        searchField.font = FindFieldFont.searchFont
+        Self.makeSingleLineScrollable(searchField)
+        (searchField as? FindSearchField)?.didBeginFieldEditing = { [weak self] in
+            self?.recolorAfterBeginEditing()
+        }
         searchField.controlSize = .small
         searchField.wantsLayer = true
         searchField.target = self
@@ -1294,7 +1345,11 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         replaceField.translatesAutoresizingMaskIntoConstraints = false
         replaceField.placeholderString = "Replace".localized
         replaceField.delegate = self
-        replaceField.font = NSFont.systemFont(ofSize: 12)
+        replaceField.font = FindFieldFont.replaceFont
+        Self.makeSingleLineScrollable(replaceField)
+        (replaceField as? FindReplaceField)?.didBeginFieldEditing = { [weak self] in
+            self?.recolorAfterBeginEditing()
+        }
         replaceField.controlSize = .small
         replaceRow.addSubview(replaceField)
 
@@ -1324,7 +1379,7 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
     private func setupLayout() {
         // Bar height constraint
-        barHeightConstraint = view.heightAnchor.constraint(equalToConstant: Self.findRowHeight + Self.verticalPadding * 2)
+        barHeightConstraint = view.heightAnchor.constraint(equalToConstant: findRowHeight + Self.verticalPadding * 2)
         barHeightConstraint.isActive = true
 
         // Bottom separator
@@ -1338,8 +1393,12 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             findRow.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.verticalPadding),
             findRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             findRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            findRow.heightAnchor.constraint(equalToConstant: Self.findRowHeight),
         ])
+        findRowHeightConstraint = findRow.heightAnchor.constraint(equalToConstant: findRowHeight)
+        findRowHeightConstraint.isActive = true
+        // 入力欄の高さは applyFieldFonts() が必要なときだけ有効にする
+        searchFieldHeightConstraint = searchField.heightAnchor.constraint(equalToConstant: 0)
+        replaceFieldHeightConstraint = replaceField.heightAnchor.constraint(equalToConstant: 0)
 
         // Find Row internal layout
         // searchField は伸縮可能（hugging を低く、compression を低めに設定）
@@ -1437,6 +1496,75 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             separator.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        applyFieldFonts()
+    }
+
+    // MARK: - Private: Field Font
+
+    /// 検索欄・置換欄にフォント設定を反映し、行の高さを文字に合わせる。
+    ///
+    /// 入力欄 (controlSize = .small) の標準の高さは文字サイズによらず一定なので、
+    /// 大きな文字を選ぶと上下が切れる。収まらないときだけ入力欄に高さの制約を掛け、
+    /// 行とバー全体をそのぶん広げる。標準のフォントでは制約を掛けず、従来の見た目のまま。
+    private func applyFieldFonts() {
+        appliedFieldFontSignature = FindFieldFont.signature
+        let isCustomized = FindFieldFont.isCustomized
+
+        func fit(_ field: NSTextField, font: NSFont, constraint: NSLayoutConstraint) -> CGFloat {
+            field.font = font
+            // 編集中はフィールドエディタが表示を受け持っている
+            (field.currentEditor() as? NSTextView)?.font = font
+
+            constraint.isActive = false
+            field.invalidateIntrinsicContentSize()
+            let intrinsic = field.intrinsicContentSize.height
+            let standardHeight = intrinsic > 0 ? intrinsic : 22
+            guard isCustomized else { return standardHeight }
+
+            let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
+            // 置換欄 (NSTextFieldCell) は枠の内側を上下 4pt ずつ空けて文字を置く
+            let neededHeight = lineHeight + 8
+            guard neededHeight > standardHeight else { return standardHeight }
+            constraint.constant = neededHeight
+            constraint.isActive = true
+            return neededHeight
+        }
+
+        let searchHeight = fit(searchField, font: FindFieldFont.searchFont,
+                               constraint: searchFieldHeightConstraint)
+        let replaceHeight = fit(replaceField, font: FindFieldFont.replaceFont,
+                                constraint: replaceFieldHeightConstraint)
+
+        // 検索欄は高さを広げただけでは枠も文字位置も小さいままなので、セル側で描く
+        let drawsScaledBezel = searchFieldHeightConstraint.isActive
+        if let cell = searchField.cell as? FindSearchFieldCell {
+            cell.scaledPlaceholder = "Search".localized
+            cell.drawsScaledBezel = drawsScaledBezel
+        }
+        // 自前描画のあいだは標準のプレースホルダを出さない (FindSearchFieldCell 参照)
+        searchField.placeholderString = drawsScaledBezel ? "" : "Search".localized
+        searchField.needsDisplay = true
+
+        findRowHeight = max(Self.minimumRowHeight, searchHeight + Self.fieldVerticalMargin)
+        replaceRowHeight = max(Self.minimumRowHeight, replaceHeight + Self.fieldVerticalMargin)
+        findRowHeightConstraint.constant = findRowHeight
+        updateReplaceRowVisibility(animated: false)
+
+        // 色付け済みの文字列は古いフォントを抱えているので作り直す
+        updateSearchFieldAppearance()
+    }
+
+    @objc private func handleUserDefaultsDidChange(_ notification: Notification) {
+        // UserDefaults の通知は書き込んだスレッドで届く
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.handleUserDefaultsDidChange(notification)
+            }
+            return
+        }
+        guard isViewLoaded, appliedFieldFontSignature != FindFieldFont.signature else { return }
+        applyFieldFonts()
     }
 
     // MARK: - Private: Search Field Menu
@@ -1695,6 +1823,20 @@ enum RegexHelpPresenter {
 /// スペースへ置き換える。
 final class FindFieldEditor: LiteralSearchTextView {
 
+    /// 選択範囲の属性。文字色の上書きは常に外す。
+    ///
+    /// 既定値には文字色 (selectedTextColor) が入っており、選択した部分だけ
+    /// 正規表現のカラーリングが消えてモノクロになる。Tab で欄を移ると全選択になるので、
+    /// 欄を移っただけで色が消えたように見える。背景色だけを残す。
+    override var selectedTextAttributes: [NSAttributedString.Key: Any] {
+        get { super.selectedTextAttributes }
+        set {
+            var attributes = newValue
+            attributes.removeValue(forKey: .foregroundColor)
+            super.selectedTextAttributes = attributes
+        }
+    }
+
     /// ペースト文字列を検索フィールド向けに整える。
     /// 前後の改行は捨て、途中の改行 (CRLF は 1 つとして) はスペースにする。
     static func sanitizedForFindField(_ string: String) -> String {
@@ -1714,6 +1856,31 @@ final class FindFieldEditor: LiteralSearchTextView {
         }
         insertText(Self.sanitizedForFindField(string), replacementRange: selectedRange())
     }
+
+    // 検索欄が大きなフォントのとき、プレースホルダはこのエディタの下でセルが描いている
+    // (FindSearchFieldCell.scaledPlaceholder)。空かどうかが変わるたびにセルを描き直させる。
+    // 日本語入力の変換中 (marked text) は controlTextDidChange が来ないので、
+    // 文字が入る経路をここで直接押さえる。
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        redrawOwningField()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        redrawOwningField()
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        redrawOwningField()
+    }
+
+    /// 編集中のフィールド (フィールドエディタの delegate) を描き直す。
+    private func redrawOwningField() {
+        (delegate as? NSView)?.needsDisplay = true
+    }
 }
 
 /// `FindFieldEditor` を 1 つ生成して使い回すためのホルダー。
@@ -1721,6 +1888,8 @@ private final class FindFieldEditorProvider {
     private lazy var editor: FindFieldEditor = {
         let editor = FindFieldEditor(frame: .zero)
         editor.isFieldEditor = true
+        // 既定値を setter に通して、選択中の文字色の上書きを外す
+        editor.selectedTextAttributes = editor.selectedTextAttributes
         editor.disableAutomaticSubstitutionsForSearchField()
         return editor
     }()
@@ -1810,10 +1979,123 @@ final class FindSearchField: NSSearchField {
         get { FindSearchFieldCell.self }
         set { }
     }
+
+    /// 編集を始めた (フィールドエディタが付いた) 直後に呼ばれる。
+    var didBeginFieldEditing: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { didBeginFieldEditing?() }
+        return accepted
+    }
 }
 
 final class FindSearchFieldCell: NSSearchFieldCell {
     private let editorProvider = FindFieldEditorProvider()
+
+    /// 枠と文字を自前で描くか。標準の高さに収まらないフォントのときに立てる。
+    ///
+    /// NSSearchFieldCell は枠も文字の縦位置もコントロールサイズで決め打ちしており、
+    /// フィールドを高くしても枠は小さいまま、大きな文字だけが上にはみ出す。
+    /// searchTextRect を直しても標準の描画は文字位置に使わないため、
+    /// 文字まで含めてこちらで描く。標準のフォントでは立てず、OS の描画に任せる。
+    var drawsScaledBezel = false {
+        didSet {
+            guard drawsScaledBezel != oldValue else { return }
+            controlView?.needsDisplay = true
+        }
+    }
+
+    /// 自前で描くときのプレースホルダ。
+    ///
+    /// 標準のプレースホルダは編集中にフィールドエディタの中へ描かれるが、その縦位置も
+    /// コントロールサイズ決め打ちで、大きな文字では上が切れる。自前描画のあいだは
+    /// 標準のほうを空文字にして (nil だと OS 既定の "Search" が出る)、こちらを描く。
+    var scaledPlaceholder = ""
+
+    private var textLineHeight: CGFloat {
+        ceil(NSLayoutManager().defaultLineHeight(for: font ?? NSFont.systemFont(ofSize: 13)))
+    }
+
+    private func bezelPath(forBounds rect: NSRect) -> NSBezierPath {
+        let bezel = rect.insetBy(dx: 0.5, dy: 0.5)
+        let radius = min(bezel.height / 2, 10)
+        return NSBezierPath(roundedRect: bezel, xRadius: radius, yRadius: radius)
+    }
+
+    /// 文字の矩形。フィールドエディタの位置にも使われるので、編集中の文字も
+    /// ここで決めた位置に出る。
+    override func searchTextRect(forBounds rect: NSRect) -> NSRect {
+        var textRect = super.searchTextRect(forBounds: rect)
+        guard drawsScaledBezel else { return textRect }
+        let height = min(textLineHeight, rect.height)
+        textRect.origin.y = rect.minY + floor((rect.height - height) / 2)
+        textRect.size.height = height
+        return textRect
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        guard drawsScaledBezel else {
+            super.draw(withFrame: cellFrame, in: controlView)
+            return
+        }
+        let path = bezelPath(forBounds: cellFrame)
+        NSColor.textBackgroundColor.setFill()
+        path.fill()
+        NSColor.tertiaryLabelColor.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        drawInterior(withFrame: cellFrame, in: controlView)
+    }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        guard drawsScaledBezel else {
+            super.drawInterior(withFrame: cellFrame, in: controlView)
+            return
+        }
+        searchButtonCell?.draw(withFrame: searchButtonRect(forBounds: cellFrame), in: controlView)
+        if !stringValue.isEmpty {
+            cancelButtonCell?.draw(withFrame: cancelButtonRect(forBounds: cellFrame), in: controlView)
+        }
+        let placeholder = NSAttributedString(string: scaledPlaceholder, attributes: [
+            .font: font ?? NSFont.systemFont(ofSize: 13),
+            .foregroundColor: NSColor.placeholderTextColor,
+        ])
+        let text: NSAttributedString
+        if let editor = (controlView as? NSControl)?.currentEditor() {
+            // 編集中の文字はフィールドエディタが描く。空のあいだのプレースホルダだけ
+            // こちらで描く (フィールドエディタは背景を塗らないので下に透けて見える)。
+            guard editor.string.isEmpty else { return }
+            text = placeholder
+        } else if attributedStringValue.length > 0 {
+            text = attributedStringValue
+        } else {
+            text = placeholder
+        }
+        // 欄より長い文字列は折り返さず、先頭から入るぶんだけ見せる (標準の検索欄と同じ)
+        let clipped = NSMutableAttributedString(attributedString: text)
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineBreakMode = .byClipping
+        clipped.addAttribute(.paragraphStyle, value: paragraphStyle,
+                             range: NSRange(location: 0, length: clipped.length))
+        let textRect = searchTextRect(forBounds: cellFrame)
+        NSGraphicsContext.saveGraphicsState()
+        textRect.clip()
+        clipped.draw(with: textRect, options: [.usesLineFragmentOrigin])
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    override func drawFocusRingMask(withFrame cellFrame: NSRect, in controlView: NSView) {
+        guard drawsScaledBezel else {
+            super.drawFocusRingMask(withFrame: cellFrame, in: controlView)
+            return
+        }
+        bezelPath(forBounds: cellFrame).fill()
+    }
+
+    override func focusRingMaskBounds(forFrame cellFrame: NSRect, in controlView: NSView) -> NSRect {
+        drawsScaledBezel ? cellFrame : super.focusRingMaskBounds(forFrame: cellFrame, in: controlView)
+    }
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? {
         editorProvider.fieldEditor()
@@ -1825,6 +2107,15 @@ final class FindReplaceField: NSTextField {
     override class var cellClass: AnyClass? {
         get { FindReplaceFieldCell.self }
         set { }
+    }
+
+    /// 編集を始めた (フィールドエディタが付いた) 直後に呼ばれる。
+    var didBeginFieldEditing: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { didBeginFieldEditing?() }
+        return accepted
     }
 }
 

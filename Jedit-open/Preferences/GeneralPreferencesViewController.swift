@@ -97,7 +97,19 @@ class GeneralPreferencesViewController: NSViewController {
         setupLineCursorColorMenu()
         loadPreferences()
         layoutAdvancedTabNotes()
+        installFindFieldFontRow()
         Self.advancedTabAddonInstaller?(self)
+    }
+
+    deinit {
+        // フォントパネルのターゲットが自身のまま残るとダングリングポインタになる
+        let fontManager = NSFontManager.shared
+        if fontManager.target === self {
+            fontManager.target = nil
+        }
+        if let observer = findFieldFontObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     override func viewDidLayout() {
@@ -567,6 +579,89 @@ class GeneralPreferencesViewController: NSViewController {
         lineCursorColorLabel?.textColor = isOn ? .labelColor : .disabledControlTextColor
     }
 
+    // MARK: - Find Field Font
+
+    /// 現在の検索欄フォントを表示するラベル。
+    private var findFieldFontValueLabel: NSTextField?
+    private var findFieldFontResetButton: NSButton?
+    private var findFieldFontObserver: NSObjectProtocol?
+
+    /// 「詳細」タブに「検索欄のフォント」の行を足す。
+    ///
+    /// XIB には置かず、Pro のアドオン行と同じ仕組み (addAdvancedTabAddonRow) で
+    /// 説明文の下に積む。説明文の高さは訳文とウインドウ幅で変わるため。
+    private func installFindFieldFontRow() {
+        guard let advancedTab = disableAutosaveWhileTypingNoteLabel?.superview else { return }
+
+        let titleLabel = NSTextField(labelWithString: "Find field font:".localized)
+        let valueLabel = NSTextField(labelWithString: "")
+        valueLabel.lineBreakMode = .byTruncatingMiddle
+        valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let changeButton = NSButton(title: "Change…".localized, target: self,
+                                    action: #selector(changeFindFieldFontClicked(_:)))
+        let resetButton = NSButton(title: "Reset".localized, target: self,
+                                   action: #selector(resetFindFieldFontClicked(_:)))
+
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.setViews([titleLabel, valueLabel, changeButton, resetButton], in: .leading)
+        // y 座標は layoutAdvancedTabNotes() が決める。タブ内の他の項目と同じく
+        // 左上に固定する (fixedFrame + flexibleMaxX / flexibleMinY)。
+        row.translatesAutoresizingMaskIntoConstraints = true
+        row.frame = NSRect(x: 20, y: 0, width: 620, height: 24)
+        row.autoresizingMask = [.maxXMargin, .minYMargin]
+        advancedTab.addSubview(row)
+
+        findFieldFontValueLabel = valueLabel
+        findFieldFontResetButton = resetButton
+        updateFindFieldFontDisplay()
+        addAdvancedTabAddonRow(row)
+
+        // 設定は UserDefaults に直接入るので、変更もそこから拾う
+        findFieldFontObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateFindFieldFontDisplay()
+            }
+        }
+    }
+
+    private func updateFindFieldFontDisplay() {
+        let description = FindFieldFont.displayDescription
+        if findFieldFontValueLabel?.stringValue != description {
+            findFieldFontValueLabel?.stringValue = description
+        }
+        findFieldFontResetButton?.isEnabled = FindFieldFont.isCustomized
+    }
+
+    @objc private func changeFindFieldFontClicked(_ sender: Any) {
+        let fontManager = NSFontManager.shared
+        fontManager.target = self
+        fontManager.action = #selector(changeFindFieldFont(_:))
+        fontManager.setSelectedFont(FindFieldFont.searchFont, isMultiple: false)
+        fontManager.orderFrontFontPanel(self)
+    }
+
+    /// フォントパネルでフォントが選ばれた時
+    @objc func changeFindFieldFont(_ sender: Any?) {
+        guard let fontManager = sender as? NSFontManager else { return }
+        FindFieldFont.setCustomFont(fontManager.convert(FindFieldFont.searchFont))
+        updateFindFieldFontDisplay()
+    }
+
+    @objc private func resetFindFieldFontClicked(_ sender: Any) {
+        FindFieldFont.reset()
+        updateFindFieldFontDisplay()
+        // フォントパネルが開いたままなら、選択中のフォントも標準に合わせる
+        let fontManager = NSFontManager.shared
+        if fontManager.target === self {
+            fontManager.setSelectedFont(FindFieldFont.searchFont, isMultiple: false)
+        }
+    }
+
     // MARK: - Revert to Defaults Actions
 
     @IBAction func revertEditToDefaults(_ sender: Any) {
@@ -732,6 +827,8 @@ class GeneralPreferencesViewController: NSViewController {
             UserDefaults.Keys.findUseRegex,
             UserDefaults.Keys.findWholeWord,
             UserDefaults.Keys.findWrapAround,
+            UserDefaults.Keys.findFieldFontName,
+            UserDefaults.Keys.findFieldFontSize,
             // 新規書類プリセット (DocumentPresetManager)
             "documentPresets",
             "selectedDocumentPresetID",
