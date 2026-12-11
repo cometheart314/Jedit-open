@@ -1093,6 +1093,24 @@ extension EditorWindowController {
 
             // 属性を一括適用
             let range = NSRange(location: 0, length: textStorage.length)
+
+            #if JEDIT_PRO
+            // ルビ・傍点属性を退避する。下の setAttributes は全属性を置き換えるため、
+            // 退避しないとプレーン⇄リッチ変換でルビ・傍点が消える。記法文字
+            // (《》・［＃…］) は読み込み時に除去済みなので、消えると復元手段がない。
+            // リッチ書類では保存時 (makeStorageForSave) に、プレーン書類では
+            // プレーン保存時に、それぞれ青空文庫記法へ展開して保存される。
+            var savedRubyBouten: [(range: NSRange, key: NSAttributedString.Key, value: Any)] = []
+            for key in [AozoraRubyParser.rubyAnnotationKey,
+                        AozoraBoutenParser.boutenAttributeKey,
+                        AozoraBoutenParser.boutenLeftAttributeKey] {
+                textStorage.enumerateAttribute(key, in: range, options: []) { value, attrRange, _ in
+                    guard let value = value else { return }
+                    savedRubyBouten.append((attrRange, key, value))
+                }
+            }
+            #endif
+
             if let textView = currentTextView() ?? (scrollView1?.documentView as? NSTextView) {
                 if textView.shouldChangeText(in: range, replacementString: nil) {
                     textStorage.beginEditing()
@@ -1109,6 +1127,12 @@ extension EditorWindowController {
                             textStorage.setBaseWritingDirection(writingDirection, range: paragraphRange)
                         }
                     }
+                    #if JEDIT_PRO
+                    // 文字は変えていないので退避した範囲がそのまま使える
+                    for saved in savedRubyBouten {
+                        textStorage.addAttribute(saved.key, value: saved.value, range: saved.range)
+                    }
+                    #endif
                     textStorage.endEditing()
                     textView.didChangeText()
                 }
