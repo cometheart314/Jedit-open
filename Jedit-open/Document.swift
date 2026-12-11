@@ -26,6 +26,7 @@
 import Cocoa
 import UniformTypeIdentifiers
 import os.log
+import os
 
 // MARK: - LineEnding
 
@@ -461,6 +462,20 @@ class Document: NSDocument {
     /// (untitledDocumentName / fileURL は autosave 経路で書き換わるため、
     ///  これらだけで判定すると不安定になる)。
     var hasBeenUserSaved: Bool = false
+
+    /// 最後に自分が読み書きしたときのディスク上の内容 (サイズ + SHA-256)。
+    /// クラウド同期 (OneDrive などの File Provider) が保存直後にファイルの更新日時や
+    /// ファイル ID だけを変えると、NSDocument は「外部で変更された」と判断して編集済み
+    /// でない書類を黙って読み直す (選択範囲が先頭へ飛び、Undo も消える)。内容が自分の
+    /// 保存したものと同じならその読み直しを省くための照合材料。
+    /// presentedItemDidChange (ファイルプレゼンタのキュー) と保存スレッドからも
+    /// 触るのでロックで守る。詳細は Document+ExternalChange.swift。
+    nonisolated let diskContentSnapshotLock = OSAllocatedUnfairLock<DiskContentSnapshot?>(initialState: nil)
+
+    /// 保存処理が自分で行う読み直し (プレーン⇄リッチ変換後) の最中かどうか。
+    /// この読み直しは内容が同じでも書類状態を組み直すのが目的なので、
+    /// 「内容が同じなら読み直さない」判定から外す。
+    var isPerformingInternalRevert = false
 
     /// 新規ドキュメントのシリアル番号管理（日付別）
     private static var dailySerialNumbers: [String: Int] = [:]
@@ -1141,6 +1156,7 @@ class Document: NSDocument {
                     Logger(subsystem: "jp.co.artman21.Jedit", category: "save")
                         .error("save rescued by direct write after NSFileWriteNoPermissionError: \(url.path, privacy: .public)")
                     effectiveError = nil
+                    self.recordDiskContentSnapshot(of: url, reason: "save rescue")
                     Self.cleanupSafeSaveLeftovers(for: url)
                 } catch let rescueError {
                     Logger(subsystem: "jp.co.artman21.Jedit", category: "save")
@@ -1241,6 +1257,8 @@ class Document: NSDocument {
                             guard let self = self,
                                   let url = savedURL, let type = savedFileType else { return }
                             do {
+                                self.isPerformingInternalRevert = true
+                                defer { self.isPerformingInternalRevert = false }
                                 try self.revert(toContentsOf: url, ofType: type)
                                 // read 経路は textView の isRichText 等を再構成しないため、
                                 // ウィンドウ側のビュー状態を書類タイプに合わせて更新する
@@ -1386,6 +1404,11 @@ class Document: NSDocument {
         let usesRelatedItemAccess = MainActor.assumeIsolated { self.usesRelatedItemAccessForSaving }
         guard isOverwrite, !isPackage || usesRelatedItemAccess else {
             try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
+            // 書類ファイルそのものへの保存なら、外部変更の照合材料として内容を記録する
+            // (autosaveElsewhere は自動保存先への書き込みなので対象外)
+            if saveOperation != .autosaveElsewhereOperation {
+                recordDiskContentSnapshot(of: url, reason: "writeSafely(super)")
+            }
             return
         }
         if isPackage {
@@ -1399,6 +1422,9 @@ class Document: NSDocument {
            let modDate = attrs[.modificationDate] as? Date {
             MainActor.assumeIsolated { self.fileModificationDate = modDate }
         }
+        // 外部変更の照合材料として、いま書いた内容を記録する。協調書き込みの内側
+        // (= 他のプレゼンタへ変更が通知される前) で記録するので取りこぼさない。
+        recordDiskContentSnapshot(of: url, reason: "writeSafely(direct)")
         // ここで .sb-* を掃除してはいけない。
         //
         // NSDocument のバージョン保全 (NSFileVersion) は writeSafely から戻ったあとに
@@ -1799,6 +1825,13 @@ class Document: NSDocument {
         // 復帰 (revert) など読み込みを括れなかった場合は、ウィンドウ側の当て直しを省かない
         if !batchesLoadEditing {
             MainActor.assumeIsolated { self.loadedBasicFont = nil }
+        }
+
+        // 外部変更の照合材料として、読み込んだファイルの内容を記録する
+        // (開いた直後にクラウド同期が更新日時だけを変えた場合の読み直しを防ぐ)。
+        // 大きなファイルで開く処理を遅らせないよう、ハッシュ計算は裏で行う。
+        if !url.lastPathComponent.hasPrefix("JeditShare-") {
+            recordDiskContentSnapshotInBackground(of: url, reason: "read")
         }
 
         // Share Extension からの一時ファイルは新規書類として扱う
