@@ -646,3 +646,10 @@
 "Find field font:" = "検索欄のフォント：";
 "Default (System Font)" = "標準（システムフォント）";
 "Reset" = "リセット";
+
+/* 設定ファイルの書き出し元 (SettingsFileOrigin) */
+"Exported by %@ %@ on %@ at %@." = "%1$@ %2$@ で書き出した設定ファイルです (%3$@、%4$@)。";
+"This settings file does not record the app version or the export date. It may have been exported by an older version of Jedit." = "この設定ファイルには、書き出したアプリのバージョンと日時の記録がありません。古いバージョンの Jedit で書き出したものかもしれません。";
+"This settings file was exported by a different app (%@). Settings that %@ does not use are kept as they are." = "この設定ファイルは別のアプリ (%1$@) で書き出されました。%2$@ が使わない設定も、そのまま読み込みます。";
+"This settings file was exported by a newer version than this app (%@). Some settings may not be imported correctly." = "この設定ファイルは、このアプリ (%@) より新しいバージョンで書き出されました。一部の設定が正しく読み込まれないことがあります。";
+"This settings file uses a newer format than this app supports. Some settings may not be imported correctly." = "この設定ファイルは、このアプリが対応していない新しい形式です。一部の設定が正しく読み込まれないことがあります。";

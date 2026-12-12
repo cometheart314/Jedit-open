@@ -726,10 +726,8 @@ class GeneralPreferencesViewController: NSViewController {
 
     // MARK: - Export / Import / Revert All Settings
 
-    /// 書き出した設定ファイルに入れる目印のキーと版数
-    private static let settingsFileFormatKey = "JeditSettingsFileFormat"
-    private static let settingsFileAppKey = "JeditSettingsFileApp"
-    private static let settingsFileFormatVersion = 1
+    // 書き出した設定ファイルに入れる目印と書き出し元の情報 (アプリ、バージョン、OS、日時) は
+    // SettingsFileOrigin が受け持つ。Jedit iOS と共通。
 
     /// 読み込んだ設定値を検証する。
     /// 想定した型・値でなければ nil を返し、その項目は読み込まない。
@@ -856,10 +854,10 @@ class GeneralPreferencesViewController: NSViewController {
                 }
             }
 
-            // Jedit が書き出した設定ファイルであることの目印。
-            // 読み込み時に他アプリの設定ファイルを弾くために使う。
-            dict[Self.settingsFileFormatKey] = Self.settingsFileFormatVersion
-            dict[Self.settingsFileAppKey] = Bundle.main.bundleIdentifier ?? ""
+            // Jedit が書き出した設定ファイルであることの目印と、書き出し元の情報
+            // (アプリ、バージョン、OS、日時)。読み込み時に他アプリの設定ファイルを弾き、
+            // 書き出し元を利用者に知らせるために使う。
+            dict.merge(SettingsFileOrigin(bundle: .main).dictionary) { _, origin in origin }
 
             let plistData = NSDictionary(dictionary: dict)
             plistData.write(to: url, atomically: true)
@@ -894,9 +892,9 @@ class GeneralPreferencesViewController: NSViewController {
             // 異なる (Ω は「自動」を 0xFFFFFFFF で持つ)。実際に Ω の設定ファイルを
             // 読み込ませて設定が壊れた報告がある。
             let knownKeys = Set(Self.allSettingsKeys)
-            let hasMarker = dict[Self.settingsFileFormatKey] != nil
+            let hasMarker = dict[SettingsFileOrigin.formatKey] != nil
             let unknownKeys = dict.keys.filter {
-                !knownKeys.contains($0) && $0 != Self.settingsFileFormatKey && $0 != Self.settingsFileAppKey
+                !knownKeys.contains($0) && !SettingsFileOrigin.infoKeys.contains($0)
             }
 
             if !hasMarker && !unknownKeys.isEmpty {
@@ -927,10 +925,15 @@ class GeneralPreferencesViewController: NSViewController {
                 return
             }
 
-            // 確認アラートを表示
+            // 確認アラートを表示。書き出し元 (アプリ、バージョン、OS、日時) と、
+            // 別のアプリや新しいバージョンで書き出したものなら、その旨も知らせる。
+            let origin = SettingsFileOrigin(dictionary: dict)
+            let current = SettingsFileOrigin(bundle: .main)
+            let paragraphs = origin.confirmationParagraphs(comparedTo: current)
+                + [NSLocalizedString("Current settings will be overwritten. Jedit will quit after importing. Do you want to continue?", comment: "")]
             let confirm = NSAlert()
             confirm.messageText = NSLocalizedString("Import All Settings", comment: "")
-            confirm.informativeText = NSLocalizedString("Current settings will be overwritten. Jedit will quit after importing. Do you want to continue?", comment: "")
+            confirm.informativeText = paragraphs.joined(separator: "\n\n")
             confirm.alertStyle = .warning
             confirm.addButton(withTitle: NSLocalizedString("Continue", comment: ""))
             confirm.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
