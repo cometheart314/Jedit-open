@@ -455,8 +455,9 @@ class LineNumberView: NSView {
 
                 var maxLineNumber = 0
                 let glyphRange = layoutManager.glyphRange(for: textContainer)
-                layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, _, _ in
-                    maxLineNumber += 1
+                var tracker = VisualRowTracker()
+                layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { rect, _, _, _, _ in
+                    if tracker.startsNewRow(rect) { maxLineNumber += 1 }
                 }
 
                 self.applySize(for: maxLineNumber)
@@ -613,13 +614,23 @@ class LineNumberView: NSView {
 
             // 可視範囲のlineFragmentを列挙し、各行の先頭文字位置からパラグラフ番号を特定する
             var drawnParagraphs = Set<Int>()
+            // 表の同じ行の 2 つ目からのセルには描かない (1 つ目のセルの番号と重なる)。
+            var tracker = VisualRowTracker()
 
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { (rectInContainer, usedRect, textContainerParam, glyphRangeInFrag, stop) in
+                let isNewRow = tracker.startsNewRow(rectInContainer)
                 // この行の先頭文字位置を取得
                 let charIndex = layoutManager.characterIndexForGlyph(at: glyphRangeInFrag.location)
 
                 // キャッシュからO(log n)でパラグラフ番号を特定
                 let paraNum = self.paragraphNumber(forCharacterAt: charIndex)
+
+                // 表の同じ行の 2 つ目からのセルの段落は描かず、描いたものとして扱う
+                // (セルの中で折り返した下の行に、その段落の番号を描かないため)。
+                guard isNewRow else {
+                    drawnParagraphs.insert(paraNum)
+                    return
+                }
 
                 // 同じパラグラフ番号は1回だけ描画（折り返し行では2行目以降をスキップ）
                 guard !drawnParagraphs.contains(paraNum) else { return }
@@ -653,11 +664,14 @@ class LineNumberView: NSView {
             // contentBounds.origin.yはdocumentView座標系（magnification前）の値
             let scrollOffset = contentBounds.origin.y
 
-            layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: glyphRange.location)) { _, _, _, _, _ in
-                rowNumber += 1
+            // 表のセルは同じ高さに並ぶので、見た目の行で数え、行の始まりにだけ描く。
+            var tracker = VisualRowTracker()
+            layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: glyphRange.location)) { rect, _, _, _, _ in
+                if tracker.startsNewRow(rect) { rowNumber += 1 }
             }
 
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { (rectInContainer, usedRect, textContainerParam, glyphRangeParam, stop) in
+                guard tracker.startsNewRow(rectInContainer) else { return }
                 rowNumber += 1
 
                 // テキストコンテナ座標をテキストビュー座標に変換
@@ -726,10 +740,17 @@ class LineNumberView: NSView {
 
             // 可視範囲のlineFragmentのみ列挙し、キャッシュからパラグラフ番号を特定する
             var drawnParagraphs = Set<Int>()
+            var tracker = VisualRowTracker()
 
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { [self] (lineRect, usedRect, textContainerParam, glyphRangeInFrag, stop) in
+                let isNewRow = tracker.startsNewRow(lineRect)
                 let charIndex = layoutManager.characterIndexForGlyph(at: glyphRangeInFrag.location)
                 let paraNum = self.paragraphNumber(forCharacterAt: charIndex)
+                // 表の同じ行の 2 つ目からのセルの段落は描かず、描いたものとして扱う。
+                guard isNewRow else {
+                    drawnParagraphs.insert(paraNum)
+                    return
+                }
 
                 guard !drawnParagraphs.contains(paraNum) else { return }
                 drawnParagraphs.insert(paraNum)
@@ -748,12 +769,14 @@ class LineNumberView: NSView {
         case .row:
             // 可視範囲「前」の行数をカウント（横書きと同じアプローチ）
             var rowNumber = 0
-            layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: glyphRange.location)) { _, _, _, _, _ in
-                rowNumber += 1
+            var tracker = VisualRowTracker()
+            layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: glyphRange.location)) { rect, _, _, _, _ in
+                if tracker.startsNewRow(rect) { rowNumber += 1 }
             }
 
             // 可視範囲のlineFragmentのみ描画
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { [self] (lineRect, usedRect, textContainerParam, glyphRangeInFrag, stop) in
+                guard tracker.startsNewRow(lineRect) else { return }
                 rowNumber += 1
 
                 let scaledColumnWidth = lineRect.height * mag

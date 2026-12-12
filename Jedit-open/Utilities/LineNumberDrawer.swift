@@ -26,6 +26,24 @@
 
 import Cocoa
 
+/// 行フラグメントが見た目の新しい行の始まりかを判断する。
+///
+/// ふつうの行フラグメントは上から順に並ぶが、表 (NSTextTable) ではセルごとに行フラグメントがあり、
+/// 同じ行のセルは同じ高さに並ぶ。行フラグメントごとに番号を描くと、同じ行のセルの番号が重なる。
+/// それまでの行フラグメントの下端 (いちばん下) より上から始まるものは同じ行の別のセルなので、
+/// 新しい行として数えない。縦書きでも行フラグメントの矩形はテキストコンテナの座標なので、同じに使える。
+/// Jedit iOS の EditorLayoutManager も同じ考え方で数える。
+struct VisualRowTracker {
+    private(set) var bottom: CGFloat = 0
+
+    /// 行フラグメントの矩形を順に渡す。見た目の新しい行の始まりなら true。
+    mutating func startsNewRow(_ rect: NSRect) -> Bool {
+        let isNew = rect.minY >= bottom - 0.5
+        bottom = max(bottom, rect.maxY)
+        return isNew
+    }
+}
+
 /// 行番号描画の共通ユーティリティ
 class LineNumberDrawer {
 
@@ -115,8 +133,10 @@ class LineNumberDrawer {
                 for i in 0..<pageNumber {
                     let container = layoutManager.textContainers[i]
                     let containerGlyphRange = layoutManager.glyphRange(for: container)
-                    layoutManager.enumerateLineFragments(forGlyphRange: containerGlyphRange) { _, _, _, _, _ in
-                        startingNumber += 1
+                    // 表のセルは同じ高さに並ぶので、見た目の行で数える。座標はページごと。
+                    var tracker = VisualRowTracker()
+                    layoutManager.enumerateLineFragments(forGlyphRange: containerGlyphRange) { rect, _, _, _, _ in
+                        if tracker.startsNewRow(rect) { startingNumber += 1 }
                     }
                 }
             }
@@ -156,6 +176,8 @@ class LineNumberDrawer {
         }
 
         var drawnParagraphs = Set<Int>()
+        // 表の同じ行の 2 つ目からのセルの段落には描かない (1 つ目のセルの番号と重なる)。
+        var tracker = VisualRowTracker()
         let searchRange = NSRange(location: charRange.location, length: charRange.length)
 
         if let stringRange = Range(searchRange, in: textStorage.string) {
@@ -165,14 +187,18 @@ class LineNumberDrawer {
                 let nsRange = NSRange(enclosingRange, in: textStorage.string)
                 let paragraphGlyphRange = layoutManager.glyphRange(forCharacterRange: nsRange, actualCharacterRange: nil)
 
-                // 最初の行フラグメントの位置を取得
+                // 最初の行フラグメントの位置を取得。下端を覚えるため、段落の行フラグメントはすべて見る。
                 var firstLineRect = NSRect.zero
-                layoutManager.enumerateLineFragments(forGlyphRange: paragraphGlyphRange) { rect, _, _, _, stop in
-                    firstLineRect = rect
-                    stop.pointee = true
+                var startsNewRow = false
+                layoutManager.enumerateLineFragments(forGlyphRange: paragraphGlyphRange) { rect, _, _, _, _ in
+                    let isNew = tracker.startsNewRow(rect)
+                    if firstLineRect.isEmpty {
+                        firstLineRect = rect
+                        startsNewRow = isNew
+                    }
                 }
 
-                if !firstLineRect.isEmpty && !drawnParagraphs.contains(currentParagraphNumber) {
+                if !firstLineRect.isEmpty && startsNewRow && !drawnParagraphs.contains(currentParagraphNumber) {
                     if isVerticalLayout {
                         drawVerticalNumber(currentParagraphNumber, rect: firstLineRect, pageRect: pageRect,
                                           docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin,
@@ -202,8 +228,11 @@ class LineNumberDrawer {
         guard glyphRange.length > 0 else { return }
 
         var rowNumber = startingNumber
+        var tracker = VisualRowTracker()
 
         layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { (rect, usedRect, container, glyphRange, stop) in
+            // 表の同じ行の 2 つ目からのセルには描かない。
+            guard tracker.startsNewRow(rect) else { return }
             if isVerticalLayout {
                 drawVerticalNumber(rowNumber, rect: rect, pageRect: pageRect,
                                   docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin,
