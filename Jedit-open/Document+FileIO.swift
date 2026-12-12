@@ -41,7 +41,9 @@ extension Document {
         if isRTFD && fileWrapper.isDirectory {
             // RTFDはFileWrapperから直接読み込む
             var documentAttributes: NSDictionary?
-            guard let attributedString = NSAttributedString(rtfdFileWrapper: fileWrapper, documentAttributes: &documentAttributes) else {
+            // 割合で指定した表の幅を、読む前に直す (RTFPercentWidth)
+            let (correctedWrapper, percentWidths) = RTFPercentWidth.correcting(inRTFD: fileWrapper)
+            guard let attributedString = NSAttributedString(rtfdFileWrapper: correctedWrapper, documentAttributes: &documentAttributes) else {
                 throw NSError(domain: NSOSStatusErrorDomain, code: unimpErr, userInfo: [
                     NSLocalizedDescriptionKey: "Could not read RTFD document"
                 ])
@@ -60,6 +62,7 @@ extension Document {
 
             MainActor.assumeIsolated {
                 self.documentType = .rtfd
+                self.rtfPercentWidths = percentWidths
                 self.textStorage.setAttributedString(attributedString)
 
                 // セキュリティスコープ付きURLを保持
@@ -193,11 +196,13 @@ extension Document {
             // 書き出し用の加工はすべてクローンに対して行う (makeStorageForSave 参照)
             let storageForSave = makeStorageForSave()
             let saveRange = NSRange(location: 0, length: storageForSave.length)
-            guard let fileWrapper = storageForSave.rtfdFileWrapper(from: saveRange, documentAttributes: documentAttributes) else {
+            guard let writtenWrapper = storageForSave.rtfdFileWrapper(from: saveRange, documentAttributes: documentAttributes) else {
                 throw NSError(domain: NSOSStatusErrorDomain, code: unimpErr, userInfo: [
                     NSLocalizedDescriptionKey: "Could not create RTFD file wrapper"
                 ])
             }
+            // 割合で指定した表の幅を、読み込んだときの値に戻す (RTFPercentWidth)
+            let fileWrapper = RTFPercentWidth.restoring(inRTFD: writtenWrapper, originals: rtfPercentWidths)
 
             // 画像のbounds情報をメタデータとして保存
             let boundsMetadata = collectAttachmentBoundsMetadata()
@@ -622,7 +627,9 @@ extension Document {
             let saveRange = NSRange(location: 0, length: storageForSave.length)
 
             do {
-                return try storageForSave.data(from: saveRange, documentAttributes: options)
+                let data = try storageForSave.data(from: saveRange, documentAttributes: options)
+                // 割合で指定した表の幅を、読み込んだときの値に戻す (RTFPercentWidth)
+                return docType == .rtf ? RTFPercentWidth.restoring(inRTF: data, originals: rtfPercentWidths) : data
             } catch {
                 throw NSError(domain: NSOSStatusErrorDomain, code: unimpErr, userInfo: [
                     NSLocalizedDescriptionKey: "Could not write \(docType == .rtf ? "RTF" : "RTFD") document: \(error.localizedDescription)"
@@ -1165,11 +1172,14 @@ extension Document {
 
             do {
                 var documentAttributes: NSDictionary?
-                let attributedString = try NSAttributedString(data: data, options: options, documentAttributes: &documentAttributes)
+                // 割合で指定した表の幅を、読む前に直す (RTFPercentWidth)
+                let (readData, percentWidths) = docType == .rtf ? RTFPercentWidth.correcting(inRTF: data) : (data, [:])
+                let attributedString = try NSAttributedString(data: readData, options: options, documentAttributes: &documentAttributes)
 
                 // メインアクターで実行
                 MainActor.assumeIsolated {
                     self.documentType = docType
+                    self.rtfPercentWidths = percentWidths
                     self.textStorage.setAttributedString(attributedString)
 
                     // すべての画像アタッチメントを ResizableImageAttachmentCell に変換
@@ -1528,7 +1538,7 @@ extension Document {
 
         // 2. public.rtf
         if let rtfData = extractData(from: utiData["public.rtf"]),
-           let attributedString = try? NSAttributedString(data: rtfData, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+           let attributedString = try? NSAttributedString(data: RTFPercentWidth.correcting(inRTF: rtfData).0, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
             MainActor.assumeIsolated {
                 self.documentType = .rtf
                 self.textStorage.setAttributedString(attributedString)

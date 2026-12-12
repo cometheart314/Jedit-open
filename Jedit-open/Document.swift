@@ -283,6 +283,8 @@ class Document: NSDocument {
     // → Moved to Document+AppleScript.swift
 
     var documentType: NSAttributedString.DocumentType = .plain
+    /// 割合で指定した表の幅の、書き出しが書く値 → 読み込んだときの値 (RTFPercentWidth)。保存時に元の値へ戻す。
+    var rtfPercentWidths: [Int: Int] = [:]
     // textView の textContainerInset に適用される (ウィンドウ表示のみ。ページ表示は 0 固定)。
     // JeditΩ と同じ値 (JOWindowController の setTextContainerInset:NSMakeSize(0.0, 5.0))。
     //   width  = 0: 左右はウィンドウ枠との隙間を lineFragmentPadding (5pt) だけにする。
