@@ -38,6 +38,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // NSDocumentController の init が自身を shared として登録する。
         _ = JeditDocumentController()
 
+        // 表のセルの最後が入れ子の表のとき、セルの高さに入れ子の表の下の余白と罫線を含める。
+        // 書類を開く (復元を含む) 前に入れる。
+        NestedTableLayout.install()
+
         // Pro版の機能プロバイダーを登録する。
         // applicationDidFinishLaunching より前に実行する必要がある:
         //   ・前回開いていた書類の復元 (state restoration) は applicationDidFinishLaunching の
