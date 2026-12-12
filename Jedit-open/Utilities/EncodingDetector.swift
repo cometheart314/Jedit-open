@@ -125,6 +125,14 @@ final class EncodingDetector: Sendable {
             return [presetResult]
         }
 
+        // 2c. ISO-2022-JP。7 ビットのバイトだけでできているので UTF-8 としても読めてしまい、
+        // 拡張属性がない (iCloud Drive を通って消えたなど) と UTF-8 と判定されて、
+        // エスケープシーケンスが文字化けして見えていた。漢字などに切り替える
+        // エスケープシーケンスがあり、ISO-2022-JP として読めるものは ISO-2022-JP で確定する。
+        if let iso2022Result = detectISO2022JP(data) {
+            return [iso2022Result]
+        }
+
         // 厳密な UTF-8 として読め、ほかのどの候補も届かない信頼度なら確定。
         // ほかの候補は NSString の判定・試行とも最大 80 なので、81 以上の UTF-8 は
         // 必ず 1 位になる。全候補でのデコード (4.7MB で 0.3 秒) を省く。
@@ -288,6 +296,33 @@ final class EncodingDetector: Sendable {
         }
 
         return nil
+    }
+
+    // MARK: - ISO-2022-JP Detection
+
+    /// ISO-2022-JP で 2 バイト文字や半角カナに切り替えるエスケープシーケンス。
+    /// ESC $ @ (JIS C 6226-1978)、ESC $ B (JIS X 0208)、ESC $ ( D (JIS X 0212)、
+    /// ESC $ ( O / ESC $ ( Q (JIS X 0213)、ESC ( I (半角カナ)。
+    private nonisolated static let iso2022JPEscapeSequences: [Data] = [
+        Data([0x1B, 0x24, 0x40]), Data([0x1B, 0x24, 0x42]),
+        Data([0x1B, 0x24, 0x28, 0x44]), Data([0x1B, 0x24, 0x28, 0x4F]), Data([0x1B, 0x24, 0x28, 0x51]),
+        Data([0x1B, 0x28, 0x49]),
+    ]
+
+    /// 7 ビットのバイトだけで、上のエスケープシーケンスを含み、ISO-2022-JP として読めるときだけ結果を返す。
+    /// エスケープシーケンスのない ASCII だけのファイルは対象にしない (従来どおり UTF-8 になる)。
+    private nonisolated func detectISO2022JP(_ data: Data) -> EncodingDetectionResult? {
+        guard !data.contains(where: { $0 >= 0x80 }),
+              Self.iso2022JPEscapeSequences.contains(where: { data.range(of: $0) != nil }) else {
+            return nil
+        }
+        let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.ISO_2022_JP.rawValue)))
+        // 読めても ESC が残るなら、ISO-2022-JP として正しくない。
+        guard let string = String(data: data, encoding: encoding), !string.contains("\u{1B}") else {
+            return nil
+        }
+        return EncodingDetectionResult(encoding: encoding, confidence: 100, decodedString: string)
     }
 
     // MARK: - Extended Attribute Detection
