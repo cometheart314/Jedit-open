@@ -1522,7 +1522,7 @@ extension Document {
         // リッチテキスト（RTF/RTFD）を優先的に試す
         // 1. com.apple.flat-rtfd (RTFD flattened)
         if let rtfdData = extractData(from: utiData["com.apple.flat-rtfd"]) {
-            if let attributedString = NSAttributedString(rtfd: rtfdData, documentAttributes: nil) {
+            if let attributedString = NSAttributedString(rtfd: RTFPercentWidth.corrected(flatRTFD: rtfdData), documentAttributes: nil) {
                 MainActor.assumeIsolated {
                     self.documentType = .rtfd
                     self.textStorage.setAttributedString(attributedString)
@@ -1538,7 +1538,7 @@ extension Document {
 
         // 2. public.rtf
         if let rtfData = extractData(from: utiData["public.rtf"]),
-           let attributedString = try? NSAttributedString(data: RTFPercentWidth.correcting(inRTF: rtfData).0, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+           let attributedString = try? NSAttributedString(data: RTFPercentWidth.corrected(rtf: rtfData), options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
             MainActor.assumeIsolated {
                 self.documentType = .rtf
                 self.textStorage.setAttributedString(attributedString)

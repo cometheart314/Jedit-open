@@ -614,14 +614,15 @@ extension JeditTextView {
 
                 case .rtf:
                     if let data = try? Data(contentsOf: url),
-                       let attrStr = NSAttributedString(rtf: data, documentAttributes: nil) {
+                       let attrStr = NSAttributedString(rtf: RTFPercentWidth.corrected(rtf: data), documentAttributes: nil) {
                         insertDroppedAttributedString(attrStr, at: dropIndex)
                         handledAny = true
                     }
 
                 case .rtfd:
                     if let fileWrapper = try? FileWrapper(url: url, options: .immediate),
-                       let attrStr = NSAttributedString(rtfdFileWrapper: fileWrapper, documentAttributes: nil) {
+                       let attrStr = NSAttributedString(rtfdFileWrapper: RTFPercentWidth.correcting(inRTFD: fileWrapper).0,
+                                                        documentAttributes: nil) {
                         insertDroppedAttributedString(attrStr, at: dropIndex)
                         handledAny = true
                     }
@@ -863,7 +864,8 @@ extension JeditTextView {
     func convertedRTF(from pasteboard: NSPasteboard) -> NSAttributedString? {
         guard let rtfType = pasteboard.availableType(from: [.rtf, Self.nextRTFPasteboardType]),
               let rtfData = pasteboard.data(forType: rtfType) ?? pasteboard.data(forType: .rtf),
-              let attributedString = NSAttributedString(rtf: rtfData, documentAttributes: nil)
+              // 割合で指定した表の幅を、読む前に直す (RTFPercentWidth)
+              let attributedString = NSAttributedString(rtf: RTFPercentWidth.corrected(rtf: rtfData), documentAttributes: nil)
         else { return nil }
         return applyTextConversionsToAttributedString(attributedString)
     }
@@ -1491,8 +1493,9 @@ extension JeditTextView {
         ]
         for type in rtfdTypes {
             guard let data = pasteboard.data(forType: type) else { continue }
+            // 割合で指定した表の幅を、読む前に直す (RTFPercentWidth)
             if let attr = try? NSAttributedString(
-                data: data,
+                data: RTFPercentWidth.corrected(flatRTFD: data),
                 options: [.documentType: NSAttributedString.DocumentType.rtfd],
                 documentAttributes: nil
             ) {

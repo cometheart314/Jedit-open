@@ -2078,12 +2078,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 let data = try textStorage.data(from: targetRange, documentAttributes: [
                     .documentType: NSAttributedString.DocumentType.rtfd
                 ])
-                textView.replaceCharacters(in: targetRange, withRTFD: data)
+                // 書き出したものを読み直すと割合の表の幅が 2.5 倍になるので、読む前に直す (RTFPercentWidth)
+                textView.replaceCharacters(in: targetRange, withRTFD: RTFPercentWidth.corrected(flatRTFD: data))
             } else {
                 let data = try textStorage.data(from: targetRange, documentAttributes: [
                     .documentType: NSAttributedString.DocumentType.rtf
                 ])
-                textView.replaceCharacters(in: targetRange, withRTF: data)
+                textView.replaceCharacters(in: targetRange, withRTF: RTFPercentWidth.corrected(rtf: data))
             }
         } catch {
             #if DEBUG

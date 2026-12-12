@@ -12,6 +12,9 @@ import Foundation
 /// RTF の決まりでは、割合の幅は 1/50 % 単位 (4000 = 80%)。macOS と iOS の RTF の書き出しはそのとおりに書くが、
 /// 読み込みは 1/20 % 単位として読む (4000 = 200%)。そのため、開くと幅が 2.5 倍になり、保存するたびに値が 2.5 倍になる。
 /// 読む前に値を 2/5 にして正しい割合で読ませ、書いたあとは読み込んだときの値に戻す (丸めで値がずれないように)。
+///
+/// コピーとペーストでも同じことが起きる (書き出しが書いたものを読むと 2.5 倍になる)。ペーストボードなどの
+/// RTF・RTFD を読むときも、読む前に直す (`corrected(rtf:)`、`corrected(flatRTFD:)`)。戻す必要はない。
 enum RTFPercentWidth {
 
     private static let pattern = try! NSRegularExpression(
@@ -56,6 +59,21 @@ enum RTFPercentWidth {
     static func restoring(inRTFD wrapper: FileWrapper, originals: [Int: Int]) -> FileWrapper {
         guard !originals.isEmpty else { return wrapper }
         return rewritingRTF(inRTFD: wrapper) { restoring(inRTF: $0, originals: originals) }
+    }
+
+    // MARK: - ペーストボードなど (戻さない)
+
+    /// 読む前の RTF を直したもの。ペーストボードや、書き出したものを読み直すときに使う。
+    static func corrected(rtf data: Data) -> Data {
+        correcting(inRTF: data).0
+    }
+
+    /// 読む前の、1 つのデータにまとめた RTFD (ペーストボードの RTFD、com.apple.flat-rtfd) を直したもの。
+    static func corrected(flatRTFD data: Data) -> Data {
+        guard let wrapper = FileWrapper(serializedRepresentation: data) else { return data }
+        let (corrected, originals) = correcting(inRTFD: wrapper)
+        guard !originals.isEmpty, let result = corrected.serializedRepresentation else { return data }
+        return result
     }
 
     // MARK: - Private

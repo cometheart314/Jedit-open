@@ -1100,14 +1100,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         // RTFD（画像含むリッチテキスト）を優先チェック
         if let rtfdData = pasteboard.data(forType: .rtfd),
-           let attributedString = NSAttributedString(rtfd: rtfdData, documentAttributes: nil) {
+           let attributedString = NSAttributedString(rtfd: RTFPercentWidth.corrected(flatRTFD: rtfdData), documentAttributes: nil) {
             createRichTextDocument(with: attributedString, isRTFD: true)
             return
         }
 
         // RTF をチェック
         if let rtfData = pasteboard.data(forType: .rtf),
-           let attributedString = NSAttributedString(rtf: rtfData, documentAttributes: nil) {
+           let attributedString = NSAttributedString(rtf: RTFPercentWidth.corrected(rtf: rtfData), documentAttributes: nil) {
             createRichTextDocument(with: attributedString)
             return
         }
@@ -1225,14 +1225,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func openSelection(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         // RTFD（画像含むリッチテキスト）を優先チェック
         if let rtfdData = pasteboard.data(forType: .rtfd),
-           let attributedString = NSAttributedString(rtfd: rtfdData, documentAttributes: nil) {
+           let attributedString = NSAttributedString(rtfd: RTFPercentWidth.corrected(flatRTFD: rtfdData), documentAttributes: nil) {
             createRichTextDocument(with: attributedString, isRTFD: true)
             return
         }
 
         // RTF をチェック
         if let rtfData = pasteboard.data(forType: .rtf),
-           let attributedString = NSAttributedString(rtf: rtfData, documentAttributes: nil) {
+           let attributedString = NSAttributedString(rtf: RTFPercentWidth.corrected(rtf: rtfData), documentAttributes: nil) {
             createRichTextDocument(with: attributedString)
             return
         }
