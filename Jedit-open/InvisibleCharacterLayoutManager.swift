@@ -128,12 +128,81 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
         }
     }
 
+    // MARK: - 表のセルの文字色
+
+    /// 表のセルの背景に合わせて描く、外観に追従する文字色 (textColor / labelColor) の色。nil なら替えない。
+    private var cellTextColor: NSColor?
+
+    /// 背景色のある表のセルの部分と、それ以外の部分に分けて描く。
+    ///
+    /// 文字色の textColor はダークモードでは白になり、明るい背景のセルでは読めない
+    /// (ライトモードの暗い背景のセルでは黒になって読めない)。セルの背景の明るさに合った外観の
+    /// textColor の色で描く (showCGGlyphs)。書類の色は変えない。色を指定した文字はそのまま。
+    /// Jedit iOS の EditorLayoutManager と同じ。
+    private func drawGlyphsInCells(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let textStorage, glyphsToShow.length > 0 else {
+            super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+            return
+        }
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        var cursor = glyphsToShow.location
+        let end = NSMaxRange(glyphsToShow)
+        textStorage.enumerateAttribute(.paragraphStyle, in: charRange, options: []) { value, range, _ in
+            guard let color = Self.textColor(forCellOf: value as? NSParagraphStyle, isDark: isDark) else { return }
+            let glyphs = NSIntersectionRange(glyphRange(forCharacterRange: range, actualCharacterRange: nil), glyphsToShow)
+            guard glyphs.length > 0, glyphs.location >= cursor else { return }
+            if glyphs.location > cursor {
+                super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: glyphs.location - cursor), at: origin)
+            }
+            cellTextColor = color
+            super.drawGlyphs(forGlyphRange: glyphs, at: origin)
+            cellTextColor = nil
+            cursor = NSMaxRange(glyphs)
+        }
+        if cursor < end {
+            super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: end - cursor), at: origin)
+        }
+    }
+
+    /// 段落がいちばん内側から見て最初に背景色を持つ表のセルにあり、その背景の明るさが画面の外観と合わないとき、
+    /// 背景に合った外観の textColor の色を返す。
+    private static func textColor(forCellOf style: NSParagraphStyle?, isDark: Bool) -> NSColor? {
+        guard let blocks = style?.textBlocks, !blocks.isEmpty,
+              let background = blocks.reversed().lazy.compactMap({ $0.backgroundColor }).first,
+              let rgb = background.usingColorSpace(.sRGB), rgb.alphaComponent >= 0.5 else { return nil }
+        let isLight = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent > 0.5
+        guard isLight == isDark, let appearance = NSAppearance(named: isLight ? .aqua : .darkAqua) else { return nil }
+        var color: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            color = NSColor.textColor.usingColorSpace(.sRGB)
+        }
+        return color
+    }
+
+    /// 外観に追従する文字色 (Mac 版 Jedit の既定の textColor と labelColor) か。
+    private static func isDynamicTextColor(_ color: NSColor?) -> Bool {
+        guard let color, color.type == .catalog else { return false }
+        return color.catalogNameComponent == "System"
+            && (color.colorNameComponent == "textColor" || color.colorNameComponent == "labelColor")
+    }
+
+    override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>, count: Int,
+                               font: NSFont, textMatrix: CGAffineTransform,
+                               attributes: [NSAttributedString.Key: Any] = [:], in context: CGContext) {
+        if let cellTextColor, Self.isDynamicTextColor(attributes[.foregroundColor] as? NSColor) {
+            context.setFillColor(cellTextColor.cgColor)
+        }
+        super.showCGGlyphs(glyphs, positions: positions, count: count, font: font, textMatrix: textMatrix,
+                           attributes: attributes, in: context)
+    }
+
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         // グラフィックスコンテキストがない場合は描画をスキップ
         guard NSGraphicsContext.current != nil else { return }
 
-        // まず通常の描画を行う
-        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        // まず通常の描画を行う (背景色のある表のセルは、セルに合った文字色で)
+        drawGlyphsInCells(forGlyphRange: glyphsToShow, at: origin)
 
         // 不可視文字の描画が無効なら終了
         guard invisibleCharacterOptions != .none,
