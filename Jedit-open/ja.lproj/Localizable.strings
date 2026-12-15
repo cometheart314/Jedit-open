@@ -653,3 +653,13 @@
 "This settings file was exported by a different app (%@). Settings that %@ does not use are kept as they are." = "この設定ファイルは別のアプリ (%1$@) で書き出されました。%2$@ が使わない設定も、そのまま読み込みます。";
 "This settings file was exported by a newer version than this app (%@). Some settings may not be imported correctly." = "この設定ファイルは、このアプリ (%@) より新しいバージョンで書き出されました。一部の設定が正しく読み込まれないことがあります。";
 "This settings file uses a newer format than this app supports. Some settings may not be imported correctly." = "この設定ファイルは、このアプリが対応していない新しい形式です。一部の設定が正しく読み込まれないことがあります。";
+
+/* Markdown の画像のフォルダへのアクセス */
+"Images in this document can't be shown because there is no permission to read their folder." = "画像のフォルダを読む許可がないため、この書類の画像を表示できません。";
+"Allow Access…" = "アクセスを許可…";
+"Allow Access" = "許可";
+"Choose the folder that contains the images (or a folder above it) to show them in Markdown documents." = "画像の入っているフォルダ（またはその上のフォルダ）を選ぶと、Markdown 書類に画像を表示できます。";
+"Markdown Images" = "Markdown の画像";
+"Folders that Jedit may read to show images in Markdown documents. Images in these folders and the folders inside them are shown." = "Markdown 書類に画像を表示するために、読み込みを許可したフォルダです。これらのフォルダとその中のフォルダにある画像を表示します。";
+"Add a Folder…" = "フォルダを追加…";
+"Documents that are open now keep showing their images until they are opened again." = "許可を削除しても、いま開いている書類は、開き直すまで画像を表示したままです。";

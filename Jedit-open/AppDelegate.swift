@@ -42,6 +42,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // 書類を開く (復元を含む) 前に入れる。
         NestedTableLayout.install()
 
+        // Markdown の画像を読むために許可されたフォルダへのアクセスを開く。
+        // 書類を開く (復元を含む) 前に入れる。
+        LocalImageFolderAccess.shared.startAccessingSavedFolders()
+
         // Pro版の機能プロバイダーを登録する。
         // applicationDidFinishLaunching より前に実行する必要がある:
         //   ・前回開いていた書類の復元 (state restoration) は applicationDidFinishLaunching の

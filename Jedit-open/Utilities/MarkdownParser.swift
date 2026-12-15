@@ -47,6 +47,49 @@ enum MarkdownParser {
     /// 画像の元ソース（逆変換用：<img>タグ全体 または ![alt](url) 形式の文字列）
     static let imageSourceKey = NSAttributedString.Key("jp.co.artman21.Jedit.imageSource")
 
+    /// 読めなかったローカル画像のファイル URL。App Sandbox では開いた書類しか読めず、
+    /// 隣のフォルダの画像は読めない。画像のフォルダへのアクセスをたずねる帯を出すのに使う。
+    static let missingLocalImageURLKey = NSAttributedString.Key("jp.co.artman21.Jedit.missingLocalImageURL")
+
+    /// 画像の src をローカルファイルの URL にする。http(s) や data などファイルでないものは nil。
+    /// Obsidian などは空白を %20 にした相対パスを書くので、デコードして書類の場所から解決する。
+    static func localImageFileURL(for urlString: String, baseURL: URL?) -> URL? {
+        if let url = URL(string: urlString), let scheme = url.scheme?.lowercased(), scheme.count > 1 {
+            return scheme == "file" ? normalizedFileURL(url) : nil
+        }
+        let path = urlString.removingPercentEncoding ?? urlString
+        if path.hasPrefix("/") {
+            return normalizedFileURL(URL(fileURLWithPath: path))
+        }
+        guard let baseURL = baseURL, !path.hasPrefix("~") else { return nil }
+        return normalizedFileURL(URL(fileURLWithPath: path, relativeTo: baseURL))
+    }
+
+    /// ファイル URL をそろえる (. と .. を解き、/private/var と /private/tmp の /private を外す)。
+    /// standardizedFileURL は、ファイルが見えるときだけ /private を外す。App Sandbox の中では
+    /// 書類は見えて画像は見えないので、両方のパスが食い違い、共通の親がルートになってしまう
+    /// (iOS ではルートの名前「System」をたずねていた)。ファイルシステムに問い合わせずにそろえる。
+    static func normalizedFileURL(_ url: URL) -> URL {
+        var path = url.absoluteURL.standardized.path
+        for prefix in ["/private/var/", "/private/tmp/"] where path.hasPrefix(prefix) {
+            path = String(path.dropFirst("/private".count))
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    /// 書類の中で読めなかったローカル画像のファイル URL（重複なし、出てくる順）
+    static func missingLocalImageURLs(in attrString: NSAttributedString) -> [URL] {
+        var urls: [URL] = []
+        var seen = Set<String>()
+        attrString.enumerateAttribute(missingLocalImageURLKey,
+                                      in: NSRange(location: 0, length: attrString.length)) { value, _, _ in
+            if let url = value as? URL, seen.insert(url.path).inserted {
+                urls.append(url)
+            }
+        }
+        return urls
+    }
+
     /// フェンス付きコードブロックの開始フェンス行（逆変換用："```bash" 等）
     /// 言語指定とフェンスの種類・長さを保存時に復元するために使う
     static let codeFenceKey = NSAttributedString.Key("jp.co.artman21.Jedit.markdownCodeFence")
@@ -1292,6 +1335,10 @@ enum MarkdownParser {
                 if let baseURL = baseURL {
                     let imageURL = URL(fileURLWithPath: urlString, relativeTo: baseURL)
                     image = NSImage(contentsOf: imageURL)
+                    // Obsidian などは空白を %20 にした相対パスを書くので、デコードしても探す
+                    if image == nil, let decoded = urlString.removingPercentEncoding, decoded != urlString {
+                        image = NSImage(contentsOf: URL(fileURLWithPath: decoded, relativeTo: baseURL))
+                    }
                 }
                 if image == nil, let url = URL(string: urlString), url.isFileURL {
                     image = NSImage(contentsOf: url)
@@ -1378,6 +1425,11 @@ enum MarkdownParser {
                 }()
                 let replacement = "[\(placeholder)]"
                 attrString.replaceCharacters(in: match.range, with: replacement)
+                if let src = srcURL, let fileURL = localImageFileURL(for: src, baseURL: baseURL) {
+                    attrString.addAttribute(missingLocalImageURLKey, value: fileURL,
+                                            range: NSRange(location: match.range.location,
+                                                           length: (replacement as NSString).length))
+                }
             }
         }
     }
@@ -1488,6 +1540,10 @@ enum MarkdownParser {
             if let baseURL = baseURL {
                 let imageURL = URL(fileURLWithPath: urlString, relativeTo: baseURL)
                 image = NSImage(contentsOf: imageURL)
+                // Obsidian などは空白を %20 にした相対パスを書くので、デコードしても探す
+                if image == nil, let decoded = urlString.removingPercentEncoding, decoded != urlString {
+                    image = NSImage(contentsOf: URL(fileURLWithPath: decoded, relativeTo: baseURL))
+                }
             }
             if image == nil, let url = URL(string: urlString), url.isFileURL {
                 image = NSImage(contentsOf: url)
@@ -1568,6 +1624,9 @@ enum MarkdownParser {
                     linkString.addAttribute(.toolTip, value: titleText, range: NSRange(location: 0, length: linkString.length))
                 }
                 linkString.addAttribute(imageSourceKey, value: originalMarkdown, range: NSRange(location: 0, length: linkString.length))
+                if let fileURL = localImageFileURL(for: urlString, baseURL: baseURL) {
+                    linkString.addAttribute(missingLocalImageURLKey, value: fileURL, range: NSRange(location: 0, length: linkString.length))
+                }
                 attrString.replaceCharacters(in: match.range, with: linkString)
             }
         }

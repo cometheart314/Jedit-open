@@ -871,6 +871,8 @@ extension EditorWindowController {
                 ?? MarkdownParser.markdownString(from: textStorage)
             document.isMarkdownDocument = false
             document.isImportedDocument = false
+            // ソース表示では画像を出さないので、画像のフォルダの帯を消す
+            document.updateImageFolderAccessBars()
             // 編集許可へ切り替える。ここで performSetPreventEditing を使うと
             // markDocumentAsEdited により編集済みになってしまうため、編集済みにしない
             // setAllTextViewsEditable を使い、フラグは手動で更新する
@@ -913,6 +915,7 @@ extension EditorWindowController {
 
             // textStorage を置換
             textStorage.setAttributedString(renderedAttr)
+            document.markdownDidRender()
 
             // 編集ロック（performToggleRichText の Undo グループに含めるため
             // 独立した Undo には積まない）
@@ -928,6 +931,7 @@ extension EditorWindowController {
                     from: markdownText,
                     baseURL: baseURL)
                 document.textStorage.setAttributedString(refreshed)
+                document.markdownDidRender()
             }
         }
 

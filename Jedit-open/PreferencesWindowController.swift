@@ -83,6 +83,11 @@ class PreferencesWindowController: NSWindowController {
                 title: "Context Menu".localized,
                 icon: NSImage(systemSymbolName: "contextualmenu.and.cursorarrow", accessibilityDescription: nil)!,
                 identifier: "contextMenu"
+            ),
+            PreferenceCategory(
+                title: "Markdown Images".localized,
+                icon: NSImage(systemSymbolName: "photo.on.rectangle", accessibilityDescription: nil)!,
+                identifier: "markdownImages"
             )
         ]
 
@@ -206,6 +211,8 @@ class PreferencesWindowController: NSWindowController {
             return StylesPreferencesViewController()
         case "contextMenu":
             return ContextMenuPreferencesViewController()
+        case "markdownImages":
+            return MarkdownImagesPreferencesViewController()
         default:
             // Pro 拡張ポイント経由で登録されたペインを生成
             if let factory = extensionPaneFactories[identifier] {

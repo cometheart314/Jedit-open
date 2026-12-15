@@ -326,6 +326,12 @@ class Document: NSDocument {
     /// 元の Markdown テキスト（将来の拡張用に保持）
     var originalMarkdownText: String?
 
+    /// 画像のフォルダへのアクセスをたずねる帯を、ユーザーが閉じた (この書類では出さない)
+    var imageFolderAccessBarDismissed = false
+
+    /// LocalImageFolderAccess.didChangeNotification を受けているか
+    var isObservingImageFolderAccess = false
+
     /// プリセットから適用されたドキュメント設定データ
     var presetData: NewDocData?
 
@@ -875,29 +881,10 @@ class Document: NSDocument {
         // Markdownドキュメントの場合、ウインドウ表示後にパースを実行
         // readMarkdownDocumentではパースせず生テキストのみ保存しているため、
         // ここでテキストコンテナサイズが確定した状態でパースする
-        if isMarkdownDocument, let markdownText = originalMarkdownText {
-            let baseURL = fileURL?.deletingLastPathComponent()
-            let attributedString = MarkdownParser.attributedString(from: markdownText, baseURL: baseURL)
-            textStorage.setAttributedString(attributedString)
-
-            // リモート画像を非同期読み込み、全画像ダウンロード完了後に
-            // キャッシュ済み画像で再パースしてNSTextTableのレイアウトを確定する
-            MarkdownParser.loadRemoteImages(in: textStorage) { [weak self] in
-                guard let self = self,
-                      let markdownText = self.originalMarkdownText else { return }
-                // ユーザがこの非同期読み込みを待っている間に編集を始めていた場合、
-                // 原本 markdown で textStorage を上書きすると編集内容が消える。
-                // isDocumentEdited が立っていたら再パースをスキップして編集を保護する。
-                // (初期ロード中の changeDone は scheduleFinishInitialLoading の
-                //  changeCleared でリセットされるため、画像読み込み完了時点で
-                //  isDocumentEdited=true ならユーザの実編集とみなしてよい)
-                guard !self.isDocumentEdited else { return }
-                let baseURL = self.fileURL?.deletingLastPathComponent()
-                let refreshed = MarkdownParser.attributedString(from: markdownText, baseURL: baseURL)
-                self.textStorage.setAttributedString(refreshed)
-                // 2回目のパースではキャッシュ済み画像が直接挿入されるため
-                // loadRemoteImagesは不要（プレースホルダーが存在しない）
-            }
+        // リモート画像の非同期読み込みと、読めないローカル画像の帯も
+        // renderMarkdownFromSource が受け持つ (Document+MarkdownImageAccess.swift)
+        if isMarkdownDocument, originalMarkdownText != nil {
+            renderMarkdownFromSource()
         }
 
         // 診断: 同梱ヘルプ/Tips の初期状態を記録 (「編集済みで開く」問題の調査用)。
