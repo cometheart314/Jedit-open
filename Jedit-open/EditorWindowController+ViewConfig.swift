@@ -794,7 +794,11 @@ extension EditorWindowController {
     }
 
     /// 実際のリッチ/プレーン切り替えを実行する（Undo対応）
-    internal func performToggleRichText(newFileType: String?) {
+    ///
+    /// - Parameter markdownLock: Markdown ソース表示 (.md のプレーン) を書き込み禁止に
+    ///   した時の呼び出し。レンダリング表示へ戻すのは編集ではなく表示の切り替えなので、
+    ///   書き込み禁止解除 (isMarkdownToPlain) と同じく Undo に積まず、編集済みにもしない。
+    internal func performToggleRichText(newFileType: String?, markdownLock: Bool = false) {
         guard let document = textDocument else { return }
         let isRich = document.documentType != .plain
         let textStorage = document.textStorage
@@ -818,7 +822,14 @@ extension EditorWindowController {
         // そのため md アンロック時は Undo 登録を全面停止する。NSDocument の自動 dirty は
         // Undo 登録を契機とするため、これにより textStorage 差し替え等による編集済み化も
         // 同時に防げる（末尾の presetDataEdited も立てない）。
-        let isMdUnlock = isMarkdownToPlain
+        // Markdown ソース表示の書き込み禁止 (レンダリング表示へ戻す) も同じ扱い。
+        // ソースへの編集の Undo はレンダリング後の本文には当てはまらないので、
+        // Undo 履歴を捨てる (書き込み禁止なので以後 Undo するものもない)。
+        let isMdLock = markdownLock && isPlainToRichMarkdown
+        let isMdUnlock = isMarkdownToPlain || isMdLock
+        if isMdLock {
+            undoManager.removeAllActions()
+        }
         if isMdUnlock {
             undoManager.disableUndoRegistration()
         }
@@ -919,7 +930,8 @@ extension EditorWindowController {
 
             // 編集ロック（performToggleRichText の Undo グループに含めるため
             // 独立した Undo には積まない）
-            performSetPreventEditing(editable: false, registerUndo: false)
+            performSetPreventEditing(editable: false, registerUndo: false,
+                                     markEdited: !isMdLock)
 
             // リモート画像を非同期に読み込んでからキャッシュ済みで再パースし直す
             // （readMarkdownDocument 経由の初回オープンと同じ後処理）

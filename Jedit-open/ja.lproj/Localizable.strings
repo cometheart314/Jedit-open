@@ -279,6 +279,7 @@
 "Allow Editing?" = "編集を許可しますか？";
 "Prevent Editing" = "編集を禁止";
 "Make the current document read-only." = "現在の書類を読み取り専用にする。";
+"Make the current document read-only. The Markdown document will switch back to the rendered view." = "現在の書類を読み取り専用にする。Markdown 書類はレンダリング表示に戻ります。";
 "Toggle editing lock" = "編集ロックを切り替え";
 
 /* Plain Text Warnings */

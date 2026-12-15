@@ -817,13 +817,27 @@ extension EditorWindowController {
         if isCurrentlyEditable {
             // 編集可能 → 読み取り専用にする場合は確認アラートを表示
             guard let window = self.window else { return }
+            // Markdown ソース表示 (.md をプレーンで編集中) は、書き込み禁止にすると
+            // レンダリング表示へ戻す (書き込み禁止解除でソース表示になるのと対)。
+            let isMarkdownSource: Bool = {
+                guard let document = textDocument,
+                      document.documentType == .plain,
+                      let url = document.fileURL else { return false }
+                return Document.isMarkdownFile(url: url)
+            }()
             let alert = NSAlert()
             alert.messageText = "Are you sure?".localized
-            alert.informativeText = "Make the current document read-only.".localized
+            alert.informativeText = isMarkdownSource
+                ? "Make the current document read-only. The Markdown document will switch back to the rendered view.".localized
+                : "Make the current document read-only.".localized
             alert.addButton(withTitle: "OK".localized)
             alert.addButton(withTitle: "Cancel".localized)
             alert.beginSheetModal(for: window) { [weak self] response in
-                if response == .alertFirstButtonReturn {
+                guard response == .alertFirstButtonReturn else { return }
+                if isMarkdownSource {
+                    // plain→rich md 経路でレンダリングし、書き込み禁止にする
+                    self?.performToggleRichText(newFileType: nil, markdownLock: true)
+                } else {
                     self?.performSetPreventEditing(editable: false)
                 }
             }
@@ -941,7 +955,10 @@ extension EditorWindowController {
     ///     テキストの通常のロック/アンロックは true（TextEdit と同様に取り消せる）。
     ///     Markdown / Word(インポート) 書類の「書き込み禁止解除」は本文形式の
     ///     切り替えを伴う特別な操作で取り消し対象にしないため false を渡す。
-    internal func performSetPreventEditing(editable: Bool, registerUndo: Bool = true) {
+    ///   - markEdited: Undo に登録しない時に編集済みにするか。Markdown ソース表示を
+    ///     書き込み禁止にしてレンダリング表示へ戻す時は、表示の切り替えなので false。
+    internal func performSetPreventEditing(editable: Bool, registerUndo: Bool = true,
+                                           markEdited: Bool = true) {
         var views: [NSTextView] = []
         if let tv = scrollView1?.documentView as? NSTextView { views.append(tv) }
         if let tv = scrollView2?.documentView as? NSTextView { views.append(tv) }
@@ -974,7 +991,7 @@ extension EditorWindowController {
                 undoManager.setActionName(
                     (editable ? "Allow Editing" : "Prevent Editing").localized)
             }
-        } else {
+        } else if markEdited {
             // Undo 非対応の経路（md/Word の書き込み禁止解除など）、または
             // undoManager が取得できない場合は従来通り手動で dirty 化する。
             markDocumentAsEdited()
