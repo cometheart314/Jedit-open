@@ -341,7 +341,7 @@ class TemplateMenuController: NSObject, NSMenuDelegate {
         if document.isMarkdownDocument { return "md" }
         switch document.documentType {
         case .plain:
-            if let ext = document.fileURL?.pathExtension, !ext.isEmpty { return ext }
+            if let ext = document.effectivePathExtension, !ext.isEmpty { return ext }
             return "txt"
         case .rtfd:
             return "rtfd"

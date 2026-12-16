@@ -1061,6 +1061,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let document = document {
                 // プリセットデータを適用
                 document.applyPresetData(preset.data)
+                document.newDocumentPresetUTI = preset.uti
 
                 // 新規書類のウィンドウ位置をカスケード
                 document.applyCascadeOffsetToPresetData()

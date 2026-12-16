@@ -61,6 +61,7 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
 
     /// Jedit カスタムメニュー項目
     private static let jeditMenuItems: [KnownMenuItem] = [
+        KnownMenuItem(displayTitle: "Markdown",                        identifier: "submenu:markdown",              isSubmenu: true,  submenuDetectionAction: "applyMarkdownSyntax:"),
         KnownMenuItem(displayTitle: "Styles".localized,                identifier: "submenu:styles",                isSubmenu: true,  submenuDetectionAction: "applyTextStyle:"),
         KnownMenuItem(displayTitle: "Copy Style and Ruler".localized,  identifier: "copyStyleAndRuler:",            isSubmenu: false, submenuDetectionAction: nil),
         KnownMenuItem(displayTitle: "Paste Style and Ruler".localized, identifier: "pasteStyleAndRuler:",           isSubmenu: false, submenuDetectionAction: nil),
@@ -83,6 +84,7 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
         "Share…":                "submenu:share",
         "Layout Orientation":    "submenu:layoutOrientation",
         "Styles":                "submenu:styles",
+        "Markdown":              "submenu:markdown",
         // 日本語
         "フォント":               "submenu:font",
         "スペルと文法":            "submenu:spellingAndGrammar",
@@ -184,6 +186,7 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
     private var showDefaultCheckbox: NSButton!
     private var tableView: NSTableView!
     private var scrollView: NSScrollView!
+    private var markdownCheckbox: NSButton!
     private var stylesCheckbox: NSButton!
     private var copyStyleAndRulerCheckbox: NSButton!
     private var pasteStyleAndRulerCheckbox: NSButton!
@@ -265,6 +268,12 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
 
         let hiddenActions = Set(UserDefaults.standard.stringArray(forKey: UserDefaults.Keys.hiddenContextMenuActions) ?? [])
 
+        markdownCheckbox = NSButton(checkboxWithTitle: "Markdown (When Editing Markdown Source)".localized + "  \u{25B8}", target: self, action: #selector(jeditItemToggled(_:)))
+        markdownCheckbox.state = hiddenActions.contains("submenu:markdown") ? .off : .on
+        markdownCheckbox.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        markdownCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(markdownCheckbox)
+
         stylesCheckbox = NSButton(checkboxWithTitle: "Styles".localized + "  \u{25B8}", target: self, action: #selector(jeditItemToggled(_:)))
         stylesCheckbox.state = hiddenActions.contains("submenu:styles") ? .off : .on
         stylesCheckbox.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -307,13 +316,16 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
             scrollView.topAnchor.constraint(equalTo: showDefaultCheckbox.bottomAnchor, constant: 8),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            scrollView.heightAnchor.constraint(equalToConstant: 260),
+            scrollView.heightAnchor.constraint(equalToConstant: 240),
 
             // Jedit セクション（テーブルのすぐ下に配置）
             jeditLabel.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 14),
             jeditLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
 
-            stylesCheckbox.topAnchor.constraint(equalTo: jeditLabel.bottomAnchor, constant: 6),
+            markdownCheckbox.topAnchor.constraint(equalTo: jeditLabel.bottomAnchor, constant: 6),
+            markdownCheckbox.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
+
+            stylesCheckbox.topAnchor.constraint(equalTo: markdownCheckbox.bottomAnchor, constant: 4),
             stylesCheckbox.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
 
             copyStyleAndRulerCheckbox.topAnchor.constraint(equalTo: stylesCheckbox.bottomAnchor, constant: 4),
@@ -407,6 +419,7 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
         }
 
         // Jedit 項目も全て表示
+        markdownCheckbox.state = .on
         stylesCheckbox.state = .on
         copyStyleAndRulerCheckbox.state = .on
         pasteStyleAndRulerCheckbox.state = .on
@@ -423,6 +436,9 @@ class ContextMenuPreferencesViewController: NSViewController, NSTableViewDataSou
         // デフォルト項目の非表示リスト
         var hiddenActions = defaultEntries.filter { !$0.isVisible }.map { $0.identifier }
         // Jedit 項目
+        if markdownCheckbox.state == .off {
+            hiddenActions.append("submenu:markdown")
+        }
         if stylesCheckbox.state == .off {
             hiddenActions.append("submenu:styles")
         }

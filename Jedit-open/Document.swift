@@ -335,6 +335,11 @@ class Document: NSDocument {
     /// プリセットから適用されたドキュメント設定データ
     var presetData: NewDocData?
 
+    /// 新規書類を作ったプリセットの UTI (設定 > 新規書類 で指定したもの)。
+    /// まだ保存していない書類の種類 (Markdown のソースか、カラーリングの言語等) の判定に使う。
+    /// ファイルから読んだ書類では nil。複製では元の書類の種類が入る (effectivePathExtension 参照)
+    var newDocumentPresetUTI: String?
+
     /// presetData が変更されたかどうか（保存時に拡張属性を更新するためのフラグ）
     /// false→true への遷移時に NSDocument の dirty も同時に立てる。これにより
     /// 行送り・タブ幅・表示モード・ツールバー設定・執筆目標・印刷設定など、
@@ -505,6 +510,7 @@ class Document: NSDocument {
         } else if let selectedPreset = DocumentPresetManager.shared.selectedPreset() {
             // 通常の新規書類作成: Preferences のプリセットを適用
             applyPresetData(selectedPreset.data)
+            newDocumentPresetUTI = selectedPreset.uti
         }
 
         // NSDocumentのfileTypeをdocumentTypeに応じて設定
@@ -1663,6 +1669,9 @@ class Document: NSDocument {
 
     /// ファイル読み込み後にプリセットデータを拡張属性から読み込んで適用
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
+        // init() で入った新規書類用のプリセットの UTI は、ファイルから読む書類には当てはまらない
+        newDocumentPresetUTI = nil
+
         // テキストクリッピングファイルの場合は専用の処理
         if typeName == "com.apple.finder.textclipping" {
             try readTextClipping(from: url)

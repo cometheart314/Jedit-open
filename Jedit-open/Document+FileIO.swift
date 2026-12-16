@@ -1362,10 +1362,87 @@ extension Document {
         return typeName == "net.daringfireball.markdown"
     }
 
+    // MARK: - 書類の種類 (拡張子・UTI)
+
+    /// 書類の種類の判定に使う拡張子 (小文字、ドット無し)。
+    /// - 保存済み: ファイルの拡張子
+    /// - 未保存の新規書類: 設定 > 新規書類 で指定した拡張子と UTI から決める。
+    ///   UTI が指定されていて拡張子がそれに合わない (初期値の txt のまま等) ときは、
+    ///   UTI の代表的な拡張子を使う (例: public.html → html)
+    var effectivePathExtension: String? {
+        if let url = fileURL {
+            let ext = url.pathExtension.lowercased()
+            return ext.isEmpty ? nil : ext
+        }
+        return newDocumentPathExtension
+    }
+
+    /// 書類の種類の判定に使うファイル名 (ファイル名のパターン照合用)。
+    /// 未保存の新規書類では、表示名に effectivePathExtension を付けたもの
+    var effectiveFileName: String? {
+        if let url = fileURL { return url.lastPathComponent }
+        guard let ext = newDocumentPathExtension else { return nil }
+        let base = (displayName as NSString? ?? "Untitled").deletingPathExtension
+        return (base.isEmpty ? "Untitled" : base) + "." + ext
+    }
+
+    /// 未保存の新規書類の拡張子 (設定 > 新規書類 の拡張子と UTI から)
+    private var newDocumentPathExtension: String? {
+        let ext = (presetData?.format.fileExtension ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+            .lowercased()
+        if let typeName = newDocumentPresetUTI, !typeName.isEmpty,
+           let type = UTType(typeName),
+           type != .text, type != .plainText, type != .utf8PlainText {
+            // 拡張子が UTI に合っていればその拡張子、合わなければ UTI の代表的な拡張子
+            if !ext.isEmpty, let extType = UTType(filenameExtension: ext), extType.conforms(to: type) {
+                return ext
+            }
+            if let preferred = type.preferredFilenameExtension?.lowercased() {
+                return preferred
+            }
+            if Self.isMarkdownUTI(typeName) { return "md" }
+        }
+        return ext.isEmpty ? nil : ext
+    }
+
+    /// Markdown の書類か (拡張子が Markdown のもの、または UTI が Markdown のもの)
+    /// 表示がプレーン・リッチのどちらかは問わない。
+    /// 未保存の新規書類は、設定 > 新規書類 で指定した拡張子・UTI で判定する
+    var isMarkdownFileOrType: Bool {
+        if let ext = effectivePathExtension, Self.markdownExtensions.contains(ext) { return true }
+        if fileURL == nil, let presetUTI = newDocumentPresetUTI, !presetUTI.isEmpty,
+           Self.isMarkdownUTI(presetUTI) {
+            return true
+        }
+        if let typeName = fileType, Self.isMarkdownUTI(typeName) { return true }
+        if let url = fileURL,
+           let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType,
+           Self.isMarkdownUTI(type.identifier) {
+            return true
+        }
+        return false
+    }
+
+    /// Markdown のソースをプレーンテキストで編集中か
+    /// (Markdown の書類で、プレーンテキスト表示のとき)
+    var isMarkdownSource: Bool {
+        return documentType == .plain && isMarkdownFileOrType
+    }
+
+    /// UTI が Markdown か (net.daringfireball.markdown と、それに準拠する型)
+    nonisolated static func isMarkdownUTI(_ typeName: String) -> Bool {
+        if isMarkdownType(typeName) { return true }
+        guard let type = UTType(typeName),
+              let markdown = UTType("net.daringfireball.markdown") else { return false }
+        return type.conforms(to: markdown)
+    }
+
     /// ファイル拡張子が Markdown かどうかを判定
+    nonisolated static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"]
+
     nonisolated static func isMarkdownFile(url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        return ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"].contains(ext)
+        return markdownExtensions.contains(url.pathExtension.lowercased())
     }
 
     /// ファイルの内容が実際には RTF かどうかを先頭バイトで判定

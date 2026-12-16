@@ -805,13 +805,10 @@ extension EditorWindowController {
         // Markdown を「プレーンテキストにする」ケースは、レンダリング済みの内容を
         // 平坦化するのではなく、元の Markdown ソース (# 見出し、**太字** 等) に戻す。
         let isMarkdownToPlain = isRich && document.isMarkdownDocument
-        // .md ファイルを「リッチテキストにする」ケースは、現在のプレーンテキスト
-        // 内容を Markdown ソースとみなしてリッチテキストにレンダリングする。
-        let isPlainToRichMarkdown: Bool = {
-            guard !isRich else { return false }
-            guard let url = document.fileURL else { return false }
-            return Document.isMarkdownFile(url: url)
-        }()
+        // Markdown の書類 (拡張子または UTI が Markdown) を「リッチテキストにする」
+        // ケースは、現在のプレーンテキスト内容を Markdown ソースとみなして
+        // リッチテキストにレンダリングする。
+        let isPlainToRichMarkdown = document.isMarkdownSource
 
         guard let undoManager = document.undoManager else { return }
 

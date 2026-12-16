@@ -3196,7 +3196,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // textStorage を差し替える際に縦書きレイアウトが破綻するため。
             if let document = textDocument,
                document.isMarkdownDocument
-                || (document.fileURL.map { Document.isMarkdownFile(url: $0) } ?? false) {
+                || document.isMarkdownFileOrType {
                 return false
             }
         }

@@ -664,3 +664,21 @@
 "Folders that Jedit may read to show images in Markdown documents. Images in these folders and the folders inside them are shown." = "Markdown 書類に画像を表示するために、読み込みを許可したフォルダです。これらのフォルダとその中のフォルダにある画像を表示します。";
 "Add a Folder…" = "フォルダを追加…";
 "Documents that are open now keep showing their images until they are opened again." = "許可を削除しても、いま開いている書類は、開き直すまで画像を表示したままです。";
+
+/* Markdown コンテキストメニュー */
+"Markdown (When Editing Markdown Source)" = "Markdown（Markdown のソース編集時）";
+"Heading 4" = "見出し 4";
+"Heading 5" = "見出し 5";
+"Heading 6" = "見出し 6";
+"Inline Code" = "インラインコード";
+"Bulleted List" = "箇条書き";
+"Numbered List" = "番号付きリスト";
+"Task List" = "チェックリスト";
+"Blockquote" = "引用";
+"Code Block" = "コードブロック";
+"Horizontal Rule" = "水平線";
+"Table" = "表";
+"Link" = "リンク";
+"Image" = "画像";
+"Header" = "見出し";
+"Cell" = "セル";

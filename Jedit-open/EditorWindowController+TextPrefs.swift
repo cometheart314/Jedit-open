@@ -817,14 +817,9 @@ extension EditorWindowController {
         if isCurrentlyEditable {
             // 編集可能 → 読み取り専用にする場合は確認アラートを表示
             guard let window = self.window else { return }
-            // Markdown ソース表示 (.md をプレーンで編集中) は、書き込み禁止にすると
-            // レンダリング表示へ戻す (書き込み禁止解除でソース表示になるのと対)。
-            let isMarkdownSource: Bool = {
-                guard let document = textDocument,
-                      document.documentType == .plain,
-                      let url = document.fileURL else { return false }
-                return Document.isMarkdownFile(url: url)
-            }()
+            // Markdown ソース表示 (拡張子または UTI が Markdown の書類をプレーンで編集中) は、
+            // 書き込み禁止にするとレンダリング表示へ戻す (書き込み禁止解除でソース表示になるのと対)。
+            let isMarkdownSource = textDocument?.isMarkdownSource ?? false
             let alert = NSAlert()
             alert.messageText = "Are you sure?".localized
             alert.informativeText = isMarkdownSource

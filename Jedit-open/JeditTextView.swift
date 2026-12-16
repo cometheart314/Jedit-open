@@ -1364,6 +1364,14 @@ class JeditTextView: NSTextView {
             }
         }
 
+        // Jedit カスタム項目: Markdown サブメニュー (Markdown のソース編集中のみ)
+        if !hiddenActions.contains("submenu:markdown") && isEditingMarkdownSource {
+            if menu.items.count > 0 {
+                menu.insertItem(.separator(), at: 0)
+            }
+            menu.insertItem(createMarkdownContextMenuItem(), at: 0)
+        }
+
         // Jedit カスタム項目: Styles サブメニュー
         if !isPlainText && !hiddenActions.contains("submenu:styles") {
             if menu.items.count > 0 {
