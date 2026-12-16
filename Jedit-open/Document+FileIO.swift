@@ -1460,13 +1460,24 @@ extension Document {
     nonisolated func readMarkdownDocument(from url: URL) throws {
         let data = try Data(contentsOf: url)
 
-        // UTF-8 でデコード（Markdown ファイルは通常 UTF-8）
-        guard let markdownText = String(data: data, encoding: .utf8)
-                ?? String(data: data, encoding: .ascii) else {
+        // デコードする。Markdown ファイルは通常 UTF-8 なのでまず UTF-8 で読み、
+        // 読めなければ (UTF-16 等) エンコーディングを判定して読む
+        let markdownText: String
+        let fileEncoding: String.Encoding
+        if let string = EncodingDetector.shared.decodeData(data, with: .utf8) {
+            markdownText = string
+            fileEncoding = .utf8
+        } else if case .success(let encoding, let string) = EncodingDetector.shared.detectAndDecode(
+                    from: data, fileURL: url, allowUserSelection: false) {
+            markdownText = string
+            fileEncoding = encoding
+        } else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadCorruptFileError, userInfo: [
                 NSLocalizedDescriptionKey: "Could not read Markdown document.".localized
             ])
         }
+        let bomDetected = EncodingDetector.shared.hasBOM(data)
+        let detectedLineEnding = LineEnding.detect(in: markdownText)
 
         let baseURL = url.deletingLastPathComponent()
 
@@ -1474,6 +1485,12 @@ extension Document {
         // ここではメタデータとプリセットのみ設定
         MainActor.assumeIsolated {
             self.documentType = .rtf
+            // ファイルの実際のエンコーディング・BOM・改行コードを書類に設定する。
+            // 設定しないと init() で入る新規書類の設定の値が残り、ソース表示 (プレーン) で
+            // 保存したときにその値 (例: UTF-16) で書き出されて、元と違う形式になる
+            self.documentEncoding = fileEncoding
+            self.hasBOM = bomDetected
+            self.lineEnding = detectedLineEnding
             // 仮の空コンテンツを設定（ウインドウ表示後に実際のMarkdownをパースする）
             self.textStorage.setAttributedString(NSAttributedString(string: " "))
             self.presetData = NewDocData.richText
