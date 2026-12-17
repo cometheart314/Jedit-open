@@ -308,7 +308,14 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
 
                 // 垂直位置を計算
                 let verticalOffset: CGFloat
-                if char == 0x0A || char == 0x0D || char == 0x2029 {
+                if textContainers.first?.layoutOrientation == .vertical {
+                    // 縦書き: location.y が文字の列の中心 (行間で列が広がっても文字の位置)。
+                    // 行の矩形を基準にすると、行間の分だけ列の中心からずれる。
+                    // 空行だけは location.y が行の矩形の端になるので、別に求める。
+                    let center = verticalEmptyLineCenter(glyphIndex: glyphIndex, lineRect: lineRect)
+                        ?? location.y
+                    verticalOffset = center - symbolSize.height / 2
+                } else if char == 0x0A || char == 0x0D || char == 0x2029 {
                     // 改行マークはベースライン付近に配置（下寄り）
                     verticalOffset = lineRect.height - symbolSize.height - (fontSize * 0.1)
                 } else {
@@ -325,5 +332,66 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
                 (symbol as NSString).draw(at: point, withAttributes: attributes)
             }
         }
+    }
+
+    // MARK: - 縦書きの空行の列の中心
+
+    /// 縦書きの空行 (改行文字だけの行) で、列の中心を行の矩形の原点からのオフセットで返す。
+    /// 空行でなければ nil。
+    ///
+    /// 縦書きの空行は、文字のある行より矩形が広く (広がり方はフォント次第)、改行グリフの
+    /// location.y は矩形の端 (画面の左端) になる。同じ書式で 1 文字組んだ行の矩形の幅 h と
+    /// 文字の中心 t を測り、前後の文字の行の中心のちょうど中間を空行の列の中心とする:
+    /// 中心 = 空行の矩形の幅 − (h + 空行の矩形の幅) / 2 + t
+    private func verticalEmptyLineCenter(glyphIndex: Int, lineRect: NSRect) -> CGFloat? {
+        guard let textStorage else { return nil }
+        var lineGlyphRange = NSRange()
+        _ = lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineGlyphRange)
+        let lineCharRange = characterRange(forGlyphRange: lineGlyphRange, actualGlyphRange: nil)
+        let string = textStorage.string as NSString
+        for i in lineCharRange.location..<NSMaxRange(lineCharRange) {
+            switch string.character(at: i) {
+            case 0x0A, 0x0D, 0x2028, 0x2029: continue
+            default: return nil
+            }
+        }
+        let charIndex = characterIndexForGlyph(at: glyphIndex)
+        let font = textStorage.attribute(.font, at: charIndex, effectiveRange: nil) as? NSFont
+            ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let style = textStorage.attribute(.paragraphStyle, at: charIndex, effectiveRange: nil) as? NSParagraphStyle
+        let (h, t) = verticalTextLineMetrics(font: font, paragraphStyle: style)
+        return lineRect.height - (h + lineRect.height) / 2 + t
+    }
+
+    private struct VerticalMetricsKey: Hashable {
+        let font: NSFont
+        let paragraphStyle: NSParagraphStyle?
+    }
+
+    private var verticalMetricsCache: [VerticalMetricsKey: (height: CGFloat, center: CGFloat)] = [:]
+
+    /// 同じ書式で 1 文字だけ縦書きで組んだ行の、矩形の幅と文字の中心 (location.y)。
+    private func verticalTextLineMetrics(font: NSFont, paragraphStyle: NSParagraphStyle?) -> (height: CGFloat, center: CGFloat) {
+        let key = VerticalMetricsKey(font: font, paragraphStyle: paragraphStyle)
+        if let cached = verticalMetricsCache[key] { return cached }
+
+        var attrs: [NSAttributedString.Key: Any] = [.font: font]
+        if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+        let storage = NSTextStorage(string: "あ", attributes: attrs)
+        let lm = NSLayoutManager()
+        storage.addLayoutManager(lm)
+        let container = NSTextContainer(containerSize: NSSize(width: 10000, height: 10000))
+        lm.addTextContainer(container)
+        // layoutOrientation は読み取り専用なので NSTextView 経由で縦書きにする (描き終えるまで保持)
+        let textView = NSTextView(frame: .zero, textContainer: container)
+        textView.setLayoutOrientation(.vertical)
+        lm.ensureLayout(for: container)
+        let result = (height: lm.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).height,
+                      center: lm.location(forGlyphAt: 0).y)
+        withExtendedLifetime(textView) {}
+
+        if verticalMetricsCache.count > 64 { verticalMetricsCache.removeAll() }
+        verticalMetricsCache[key] = result
+        return result
     }
 }
