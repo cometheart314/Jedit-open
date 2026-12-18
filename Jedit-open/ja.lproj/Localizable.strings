@@ -240,6 +240,7 @@
 /* Wrapped Line Indent */
 "Wrapped Line Indent" = "折り返し行のインデント";
 "Indent Wrapped Lines by:" = "折り返し行のインデント：";
+"Specify a value between -999 and 999." = "-999 から 999 までの値を指定してください。";
 "spaces" = "スペース";
 "pt." = "pt.";
 

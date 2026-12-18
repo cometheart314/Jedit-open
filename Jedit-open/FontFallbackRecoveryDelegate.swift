@@ -66,6 +66,7 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
         // (editedAttributes) はレイアウト中の fixAttributes 等でも発生するため対象外。
         if editedMask.contains(.editedCharacters) {
             document.noteTextStorageEdited()
+            scheduleWrappedLineIndent(for: editedRange, in: textStorage)
         }
 
         // --- プレーンテキストの段落スタイル統一処理 ---
@@ -98,6 +99,35 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Wrapped Line Indent
+
+    /// 折り返し行のインデントを付け直す範囲 (編集で変わった範囲)。
+    private var pendingWrappedIndentRange: NSRange?
+    private var isWrappedIndentScheduled = false
+
+    /// 編集で変わった段落の折り返し行のインデントを、編集の処理が終わってから付け直す (プレーンテキスト専用)。
+    /// 入力・ペースト・置換・取り消しなど、どの経路の編集でも付け直す (Jedit Ω と同じ)。
+    private func scheduleWrappedLineIndent(for editedRange: NSRange, in textStorage: NSTextStorage) {
+        guard let document, document.documentType == .plain,
+              document.presetData?.format.indentWrappedLines == true else { return }
+        // 前の段落とつながることもあるので、前の 1 文字から。
+        let start = max(editedRange.location - 1, 0)
+        let range = NSRange(location: start, length: NSMaxRange(editedRange) - start)
+        pendingWrappedIndentRange = pendingWrappedIndentRange.map { NSUnionRange($0, range) } ?? range
+        guard !isWrappedIndentScheduled else { return }
+        isWrappedIndentScheduled = true
+        DispatchQueue.main.async { [weak self, weak textStorage] in
+            guard let self, let textStorage else { return }
+            self.isWrappedIndentScheduled = false
+            // かな漢字変換の途中は、変換が崩れないよう、次の編集まで待つ。
+            if let textView = textStorage.firstAttachedTextView, textView.hasMarkedText() { return }
+            guard let range = self.pendingWrappedIndentRange else { return }
+            self.pendingWrappedIndentRange = nil
+            let windowController = textStorage.firstAttachedTextView?.window?.windowController as? EditorWindowController
+            windowController?.reapplyWrappedLineIndentIfNeeded(range: range)
         }
     }
 
@@ -136,6 +166,7 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
         textStorage.enumerateAttribute(.paragraphStyle, in: fullRange, options: []) { value, range, stop in
             if let style = value as? NSParagraphStyle {
                 // 行間隔、段落間隔などが異なる場合は更新が必要
+                // 折り返し行のインデント (headIndent) は段落ごとに違うので比べない
                 if style.lineSpacing != changedStyle.lineSpacing ||
                    style.paragraphSpacing != changedStyle.paragraphSpacing ||
                    style.paragraphSpacingBefore != changedStyle.paragraphSpacingBefore ||
@@ -153,7 +184,8 @@ class FontFallbackRecoveryDelegate: NSObject, NSTextStorageDelegate {
             let undoManager = textStorage.firstAttachedTextView?.undoManager
             undoManager?.disableUndoRegistration()
             isProcessingParagraphStyle = true
-            textStorage.jeditAddAttributes([.paragraphStyle: changedStyle], range: fullRange)
+            // 段落ごとの折り返し行のインデント (headIndent) は残す
+            WrappedLineIndent.setParagraphStyleKeepingIndent(changedStyle, in: textStorage, range: fullRange)
             isProcessingParagraphStyle = false
             undoManager?.enableUndoRegistration()
         }

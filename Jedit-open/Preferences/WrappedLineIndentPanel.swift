@@ -74,7 +74,8 @@ class WrappedLineIndentPanel: NSPanel {
         // NumberFormatterを設定
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
-        formatter.minimum = 0
+        // 行頭の空白の幅からの増減値なので負も入れられる (Jedit Ω と同じ)
+        formatter.minimum = -999
         formatter.maximum = 999
         formatter.minimumFractionDigits = 0
         formatter.maximumFractionDigits = 1
@@ -143,10 +144,10 @@ class WrappedLineIndentPanel: NSPanel {
         let value = CGFloat(indentField.doubleValue)
 
         // 範囲チェック
-        if value < 0 || value > 999 {
+        if value < -999 || value > 999 {
             let alert = NSAlert()
             alert.messageText = "Invalid Value".localized
-            alert.informativeText = "Specify a value between 0 and 999.".localized
+            alert.informativeText = "Specify a value between -999 and 999.".localized
             alert.alertStyle = .warning
             alert.addButton(withTitle: "OK".localized)
             alert.beginSheetModal(for: self, completionHandler: nil)

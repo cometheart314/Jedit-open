@@ -258,7 +258,6 @@ extension JeditTextView {
     /// 改行が挿入されたときの処理
     /// Shift+Return の場合は行セパレーター（U+2028）を挿入する。
     /// Auto Indent が有効な場合、現在の行の先頭の空白文字を新しい行にコピー
-    /// プレーンテキストで Wrapped Line Indent が有効な場合、パラグラフスタイルも設定
     override func insertNewline(_ sender: Any?) {
         // Shift+Return の場合は行セパレーター（U+2028 Line Separator）を挿入
         if let event = NSApp.currentEvent, event.type == .keyDown,
@@ -305,105 +304,10 @@ extension JeditTextView {
         let indentString = getLeadingIndent(at: currentRange.location)
 
         // 改行 + インデント文字列を挿入
+        // (プレーンテキストの折り返し行のインデントは、編集のたびに変わった段落へ
+        //  付け直す (FontFallbackRecoveryDelegate) ので、ここでは付けない)
         let newlineWithIndent = "\n" + indentString
         insertText(newlineWithIndent, replacementRange: currentRange)
-
-        // プレーンテキストの場合のみ Wrapped Line Indent のパラグラフスタイルを適用
-        if isPlainText {
-            applyWrappedLineIndentStyle(
-                indentString: indentString,
-                presetData: presetData
-            )
-        }
-    }
-
-    /// Wrapped Line Indent のパラグラフスタイルを新しい行に適用（プレーンテキスト専用）
-    /// - Parameters:
-    ///   - indentString: Auto Indent でコピーされた空白文字列
-    ///   - presetData: ドキュメントのプリセットデータ
-    func applyWrappedLineIndentStyle(indentString: String, presetData: NewDocData) {
-        guard let textStorage = textStorage else { return }
-
-        // 現在のカーソル位置（改行 + インデント挿入後）
-        let cursorLocation = selectedRange().location
-
-        // 新しい行の開始位置を計算（カーソル位置 - インデント文字列の長さ）
-        let newLineStart = cursorLocation - indentString.count
-
-        // 範囲チェック：空のテキストや範囲外の場合は何もしない
-        guard newLineStart >= 0, textStorage.length > 0, newLineStart < textStorage.length else { return }
-
-        // 新しい行のパラグラフ範囲を取得
-        let paragraphRange = (textStorage.string as NSString).paragraphRange(for: NSRange(location: newLineStart, length: 0))
-
-        // インデント文字列の幅をポイントで計算
-        let indentWidth = calculateIndentWidth(indentString: indentString, presetData: presetData)
-
-        // 現在のパラグラフスタイルを取得または新規作成
-        let existingStyle = textStorage.attribute(.paragraphStyle, at: newLineStart, effectiveRange: nil) as? NSParagraphStyle
-        let newStyle = (existingStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-
-        if presetData.format.indentWrappedLines {
-            // Wrapped Line Indent がオンの場合
-            // firstLineHeadIndent = 0
-            // headIndent = インデント幅 + wrappedLineIndent
-            newStyle.firstLineHeadIndent = 0
-            newStyle.headIndent = indentWidth + presetData.format.wrappedLineIndent
-        } else {
-            // Wrapped Line Indent がオフの場合
-            // firstLineHeadIndent = 0
-            // headIndent = 0
-            newStyle.firstLineHeadIndent = 0
-            newStyle.headIndent = 0
-        }
-
-        // パラグラフスタイルを適用
-        textStorage.addAttribute(.paragraphStyle, value: newStyle, range: paragraphRange)
-    }
-
-    /// インデント文字列の幅をポイントで計算
-    /// - Parameters:
-    ///   - indentString: 空白文字列（タブ、半角スペース、全角スペース）
-    ///   - presetData: ドキュメントのプリセットデータ
-    /// - Returns: インデント幅（ポイント）
-    func calculateIndentWidth(indentString: String, presetData: NewDocData) -> CGFloat {
-        var totalWidth: CGFloat = 0
-
-        // フォントを取得
-        let font = NSFont(name: presetData.fontAndColors.baseFontName, size: presetData.fontAndColors.baseFontSize)
-            ?? NSFont.systemFont(ofSize: presetData.fontAndColors.baseFontSize)
-
-        // タブ幅を取得
-        let tabWidth: CGFloat
-        if presetData.format.tabWidthUnit == .spaces {
-            // スペースモードの場合、スペースの幅 × スペース数
-            let spaceWidth = " ".size(withAttributes: [.font: font]).width
-            tabWidth = spaceWidth * presetData.format.tabWidthPoints
-        } else {
-            // ポイントモードの場合、直接ポイント数を使用
-            tabWidth = presetData.format.tabWidthPoints
-        }
-
-        // 各文字の幅を計算
-        for char in indentString {
-            switch char {
-            case "\t":
-                // タブ文字
-                totalWidth += tabWidth
-            case " ":
-                // 半角スペース
-                let spaceWidth = " ".size(withAttributes: [.font: font]).width
-                totalWidth += spaceWidth
-            case "\u{3000}":
-                // 全角スペース
-                let fullWidthSpaceWidth = "　".size(withAttributes: [.font: font]).width
-                totalWidth += fullWidthSpaceWidth
-            default:
-                break
-            }
-        }
-
-        return totalWidth
     }
 
     /// 指定位置の行の先頭にある空白文字（タブ、半角スペース、全角スペース）を取得
@@ -440,5 +344,115 @@ extension JeditTextView {
         }
 
         return indentString
+    }
+}
+
+// MARK: - Wrapped Line Indent
+
+/// 折り返し行のインデント (プレーンテキスト専用。Jedit Ω と同じ仕様)。
+///
+/// 段落の 2 行目以降 (折り返した行) を、その段落の行頭の空白 (タブ、半角スペース、全角スペース) の幅から
+/// 指定の増減値だけずらした位置に置く (段落スタイルの headIndent)。増減値は負でもよく、結果が負なら 0。
+/// 表示だけのもので、書類の中身は変えない。Jedit iOS (`AutoIndent.swift`) も同じ規則。
+enum WrappedLineIndent {
+
+    /// 段落の行頭の空白の幅。タブは段落スタイルのタブ位置まで進める。
+    static func leadingWidth(ofParagraphAt location: Int, in string: NSString, font: NSFont,
+                             tabInterval: CGFloat) -> CGFloat {
+        var x: CGFloat = 0
+        var index = location
+        var spaceWidth: CGFloat?
+        var fullWidthSpaceWidth: CGFloat?
+        while index < string.length {
+            switch string.character(at: index) {
+            case 0x09:
+                x = tabInterval > 0 ? (floor(x / tabInterval + 0.001) + 1) * tabInterval : x
+            case 0x20:
+                if spaceWidth == nil { spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width }
+                x += spaceWidth ?? 0
+            case 0x3000:
+                if fullWidthSpaceWidth == nil {
+                    fullWidthSpaceWidth = ("\u{3000}" as NSString).size(withAttributes: [.font: font]).width
+                }
+                x += fullWidthSpaceWidth ?? 0
+            default:
+                return x
+            }
+            index += 1
+        }
+        return x
+    }
+
+    /// `range` を含む段落の headIndent を付け直す。`enabled` が false なら 0 にする。
+    /// 値の変わる段落だけを書き換える。取り消しは登録しない (呼ぶ側で止める)。
+    static func apply(to storage: NSTextStorage, in range: NSRange, enabled: Bool, delta: CGFloat,
+                      fallbackFont: NSFont) {
+        guard storage.length > 0 else { return }
+        let string = storage.string as NSString
+        let location = min(max(range.location, 0), storage.length)
+        let clamped = NSRange(location: location, length: min(max(range.length, 0), storage.length - location))
+        let paragraphs = string.paragraphRange(for: clamped)
+        var changes: [(NSRange, NSParagraphStyle)] = []
+        string.enumerateSubstrings(in: paragraphs, options: [.byParagraphs, .substringNotRequired]) { _, _, enclosing, _ in
+            guard enclosing.length > 0 else { return }
+            let first = storage.attribute(.paragraphStyle, at: enclosing.location, effectiveRange: nil) as? NSParagraphStyle
+            var indent: CGFloat = 0
+            if enabled {
+                let font = storage.attribute(.font, at: enclosing.location, effectiveRange: nil) as? NSFont ?? fallbackFont
+                let tabInterval = first?.defaultTabInterval ?? NSParagraphStyle.default.defaultTabInterval
+                indent = max(0, leadingWidth(ofParagraphAt: enclosing.location, in: string, font: font,
+                                             tabInterval: tabInterval) + delta)
+            }
+            storage.enumerateAttribute(.paragraphStyle, in: enclosing) { value, run, _ in
+                let style = value as? NSParagraphStyle
+                guard abs((style?.headIndent ?? 0) - indent) > 0.01 || (style?.firstLineHeadIndent ?? 0) != 0 else { return }
+                let changed = (style?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                changed.firstLineHeadIndent = 0
+                changed.headIndent = indent
+                changes.append((run, changed))
+            }
+        }
+        guard !changes.isEmpty else { return }
+        storage.beginEditing()
+        for (run, style) in changes {
+            storage.addAttribute(.paragraphStyle, value: style, range: run)
+        }
+        storage.endEditing()
+    }
+
+    /// 2 つの段落スタイルが、折り返し行のインデント (headIndent、firstLineHeadIndent) のほかは同じか。
+    /// プレーンテキストでは段落ごとに headIndent が違うので、全文の段落スタイルをそろえる処理ではこれで比べる。
+    static func isEqualIgnoringIndent(_ a: NSParagraphStyle?, _ b: NSParagraphStyle?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return normalized(a) == normalized(b)
+    }
+
+    private static func normalized(_ style: NSParagraphStyle) -> NSParagraphStyle {
+        guard style.headIndent != 0 || style.firstLineHeadIndent != 0 else { return style }
+        let copy = style.mutableCopy() as! NSMutableParagraphStyle
+        copy.headIndent = 0
+        copy.firstLineHeadIndent = 0
+        return copy
+    }
+
+    /// `style` を `range` に入れる。段落ごとの headIndent (折り返し行のインデント) は残す。
+    static func setParagraphStyleKeepingIndent(_ style: NSParagraphStyle, in storage: NSTextStorage, range: NSRange) {
+        var runs: [(NSRange, NSParagraphStyle)] = []
+        storage.enumerateAttribute(.paragraphStyle, in: range) { value, run, _ in
+            let headIndent = (value as? NSParagraphStyle)?.headIndent ?? 0
+            if headIndent == style.headIndent && style.firstLineHeadIndent == 0 {
+                runs.append((run, style))
+            } else {
+                let changed = style.mutableCopy() as! NSMutableParagraphStyle
+                changed.firstLineHeadIndent = 0
+                changed.headIndent = headIndent
+                runs.append((run, changed))
+            }
+        }
+        storage.beginEditing()
+        for (run, value) in runs {
+            storage.addAttribute(.paragraphStyle, value: value, range: run)
+        }
+        storage.endEditing()
     }
 }

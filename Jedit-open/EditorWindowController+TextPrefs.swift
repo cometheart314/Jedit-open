@@ -1035,55 +1035,43 @@ extension EditorWindowController {
         }
     }
 
-    /// Wrapped Line Indent を適用
-    internal func applyWrappedLineIndent(enabled: Bool, indent: CGFloat) {
-        guard let textStorage = textDocument?.textStorage else { return }
+    /// Wrapped Line Indent を適用 (プレーンテキスト専用。Jedit Ω と同じ仕様)
+    /// 各段落の折り返し行を「行頭の空白の幅 + indent (増減値。負でもよい)」の位置に置く。
+    /// `range` を省くと全文。表示だけのもので、取り消しは登録しない。
+    internal func applyWrappedLineIndent(enabled: Bool, indent: CGFloat, range: NSRange? = nil) {
+        guard textDocument?.documentType == .plain,
+              let textStorage = textDocument?.textStorage else { return }
 
-        let headIndent: CGFloat = enabled ? indent : 0
-
-        // 全てのテキストビューに適用
+        // 新しく入力する文字用 (空の書類の最初の段落は行頭の空白がないので、増減値だけ)
+        let headIndent: CGFloat = enabled ? max(0, indent) : 0
         func applyToTextView(_ textView: NSTextView) {
-            textView.defaultParagraphStyle = {
-                let style = (textView.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle)
-                    ?? NSMutableParagraphStyle()
-                style.headIndent = headIndent
-                return style
-            }()
+            let style = (textView.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle)
+                ?? NSMutableParagraphStyle()
+            style.headIndent = headIndent
+            textView.defaultParagraphStyle = style
+        }
+        if range == nil {
+            if let textView = scrollView1?.documentView as? NSTextView { applyToTextView(textView) }
+            if let textView = scrollView2?.documentView as? NSTextView { applyToTextView(textView) }
+            for textView in textViews1 { applyToTextView(textView) }
+            for textView in textViews2 { applyToTextView(textView) }
         }
 
-        // Continuous モードのテキストビュー
-        if let scrollView = scrollView1,
-           let textView = scrollView.documentView as? NSTextView {
-            applyToTextView(textView)
-        }
-        if let scrollView = scrollView2,
-           let textView = scrollView.documentView as? NSTextView {
-            applyToTextView(textView)
-        }
+        guard textStorage.length > 0 else { return }
+        let fontData = textDocument?.presetData?.fontAndColors
+        let fallbackFont = fontData.flatMap { NSFont(name: $0.baseFontName, size: $0.baseFontSize) }
+            ?? NSFont.systemFont(ofSize: fontData?.baseFontSize ?? NSFont.systemFontSize)
+        let undoManager = currentTextView()?.undoManager
+        undoManager?.disableUndoRegistration()
+        WrappedLineIndent.apply(to: textStorage, in: range ?? NSRange(location: 0, length: textStorage.length),
+                                enabled: enabled, delta: indent, fallbackFont: fallbackFont)
+        undoManager?.enableUndoRegistration()
+    }
 
-        // Page モードのテキストビュー
-        for textView in textViews1 {
-            applyToTextView(textView)
-        }
-        for textView in textViews2 {
-            applyToTextView(textView)
-        }
-
-        // 既存のテキストにも適用
-        if textStorage.length > 0 {
-            textStorage.beginEditing()
-            textStorage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: textStorage.length), options: []) { value, range, _ in
-                let newStyle: NSMutableParagraphStyle
-                if let existingStyle = value as? NSParagraphStyle {
-                    newStyle = existingStyle.mutableCopy() as! NSMutableParagraphStyle
-                } else {
-                    newStyle = NSMutableParagraphStyle()
-                }
-                newStyle.headIndent = headIndent
-                textStorage.addAttribute(.paragraphStyle, value: newStyle, range: range)
-            }
-            textStorage.endEditing()
-        }
+    /// 書類の設定で Wrapped Line Indent がオンなら付け直す (段落スタイルやフォントを全文に入れ直したあとに呼ぶ)
+    internal func reapplyWrappedLineIndentIfNeeded(range: NSRange? = nil) {
+        guard let format = textDocument?.presetData?.format, format.indentWrappedLines else { return }
+        applyWrappedLineIndent(enabled: true, indent: format.wrappedLineIndent, range: range)
     }
 
     /// Wrapped Line Indent 設定をプリファレンスに同期

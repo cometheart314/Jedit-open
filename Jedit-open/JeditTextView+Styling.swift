@@ -387,11 +387,12 @@ extension JeditTextView {
         let fullRange = NSRange(location: 0, length: textStorage.length)
 
         // 現在のスタイルと同じかどうかを確認（最初の文字の段落スタイルと比較）
+        // 折り返し行のインデント (headIndent) は段落ごとに違うので比べず、入れるときも段落ごとの値を残す
         let firstCharStyle = textStorage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        if firstCharStyle != newStyle {
+        if !WrappedLineIndent.isEqualIgnoringIndent(firstCharStyle, newStyle) {
             // Undo 登録を無効化して、NSTextView の自動 Undo グルーピングを壊さないようにする
             undoManager?.disableUndoRegistration()
-            textStorage.jeditAddAttributes([.paragraphStyle: newStyle], range: fullRange)
+            WrappedLineIndent.setParagraphStyleKeepingIndent(newStyle, in: textStorage, range: fullRange)
             undoManager?.enableUndoRegistration()
         }
     }

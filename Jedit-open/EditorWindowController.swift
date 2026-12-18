@@ -1157,6 +1157,11 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 textView.typingAttributes = attrs
             }
         }
+
+        // 空白の幅が変わるので、折り返し行のインデントを付け直す
+        if isPlainText && !fontAlreadyApplied {
+            reapplyWrappedLineIndentIfNeeded()
+        }
     }
 
     /// タブ幅をテキストビューに適用
@@ -1248,6 +1253,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 // プレーンテキストの場合は全範囲に一括で設定（enumerateAttribute不要）
                 // 同じスタイルがすでに当たっていれば触らない（全文の fixAttributes を避ける）
                 textStorage.jeditSetAttributeIfNeeded(.paragraphStyle, value: defaultParagraphStyle, range: fullRange)
+                // 段落ごとの折り返し行のインデントを付け直す (全文を同じ段落スタイルにしたため)
+                reapplyWrappedLineIndentIfNeeded()
             } else {
                 // リッチテキストの場合は既存のスタイルを保持しつつ設定を更新
                 textStorage.enumerateAttribute(.paragraphStyle, in: fullRange, options: []) { value, range, _ in
