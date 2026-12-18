@@ -3284,6 +3284,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         if menuItem.action == #selector(showWrappedLineIndentPanel(_:)) {
             // プレーンテキストの時だけ有効
             let isPlainText = textDocument?.documentType == .plain
+            // 折り返し行のインデントがオンならチェックを付ける
+            let isOn = isPlainText && (textDocument?.presetData?.format.indentWrappedLines ?? false)
+            menuItem.state = isOn ? .on : .off
             return isPlainText
         }
 
