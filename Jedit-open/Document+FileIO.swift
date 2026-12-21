@@ -666,43 +666,21 @@ extension Document {
 
     /// プレーンテキストの保存データを生成
     ///
-    /// 環境設定「エンコーディング」で保存時の値を固定している場合はその値で保存する
-    /// (「どの書類も UTF-16 で保存したい」という使い方のため)。ただしツールバー・書類情報
-    /// パネル・保存パネルでその書類について明示的に指定した場合は、書類側の値を優先する。
+    /// エンコーディング・改行コード・BOM は書類の値 (開いたときの判定結果、または
+    /// ツールバー・書類情報パネル・保存パネルで選んだ値) で保存する。
+    /// 環境設定「エンコーディング」の保存時の指定はここでは使わない。使うと、開いた書類が
+    /// 縦書きの切り替えなど本文以外の変更で保存されただけで、別のエンコーディングへ
+    /// 変換されてしまう。その指定はリッチテキスト → プレーンテキスト変換のときだけ使う
+    /// (plainTextConversionDefaults 参照。JeditΩ・テキストエディットと同じ仕様)。
     func dataForPlainText() throws -> Data {
-        let defaults = UserDefaults.standard
-
         // 1. エンコーディングを決定
-        let saveEncoding: String.Encoding
-        let documentEncodingForSave = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
-        let encodingForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextEncodingForWrite)
-        let specifiedEncoding = encodingForWriteInt > 0 ? String.Encoding(rawValue: UInt(encodingForWriteInt)) : nil
-        if !hasExplicitEncoding,
-           let specifiedEncoding,
-           EncodingManager.isValidEncoding(specifiedEncoding) {
-            saveEncoding = specifiedEncoding
-        } else {
-            saveEncoding = documentEncodingForSave
-        }
+        let saveEncoding = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
 
         // 2. 改行コードを決定
-        let saveLineEnding: LineEnding
-        let lineEndingForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextLineEndingForWrite)
-        if !hasExplicitLineEnding, lineEndingForWriteInt >= 0 {
-            saveLineEnding = LineEnding(rawValue: lineEndingForWriteInt) ?? .lf
-        } else {
-            saveLineEnding = lineEnding
-        }
+        let saveLineEnding = lineEnding
 
         // 3. BOM を付加するかどうかを決定
-        let shouldAddBOM: Bool
-        let bomForWriteInt = defaults.integer(forKey: UserDefaults.Keys.plainTextBomForWrite)
-        if !hasExplicitBOM, bomForWriteInt >= 0 {
-            // 0 = OFF, 1 = ON
-            shouldAddBOM = bomForWriteInt == 1
-        } else {
-            shouldAddBOM = hasBOM
-        }
+        let shouldAddBOM = hasBOM
 
         // 4. テキストを取得し、改行コードを変換
         #if JEDIT_PRO

@@ -307,16 +307,6 @@ class Document: NSDocument {
     /// ウィンドウ側が最初のフォント適用で 1 回だけ使う (applyFontToTextViews)。
     var loadedBasicFont: NSFont?
 
-    /// この書類でエンコーディング・改行コード・BOM をユーザーが明示的に指定したか。
-    ///
-    /// 環境設定「エンコーディング」で保存時の値を固定していると、通常はその指定で保存する
-    /// (「どの書類も UTF-16 で保存したい」という使い方のため)。ただしツールバー・書類情報
-    /// パネル・保存パネルでその書類について明示的に指定した場合は、そちらを優先する。
-    /// これが無いと、ユーザーがツールバーで選んだ値が保存時に黙って捨てられてしまう。
-    var hasExplicitEncoding: Bool = false
-    var hasExplicitLineEnding: Bool = false
-    var hasExplicitBOM: Bool = false
-
     /// Word/ODTからインポートした書類かどうか（編集ロック解除時の警告表示に使用）
     var isImportedDocument: Bool = false
 
@@ -531,17 +521,14 @@ class Document: NSDocument {
                 let rawValue = enc.uintValue
                 if rawValue != NoStringEncoding {
                     documentEncoding = String.Encoding(rawValue: UInt(rawValue))
-                    hasExplicitEncoding = true
                 }
             }
             // 改行コード
             if let lineEndingTag = savePanelLineEndingPopUp?.selectedTag() {
                 lineEnding = LineEnding(rawValue: lineEndingTag) ?? .lf
-                hasExplicitLineEnding = true
             }
             // BOM
             hasBOM = savePanelBOMCheckbox?.state == .on
-            hasExplicitBOM = true
         case 1: // RTF
             documentType = .rtf
             isMarkdownDocument = false
