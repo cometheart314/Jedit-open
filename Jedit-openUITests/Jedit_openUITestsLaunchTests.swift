@@ -27,8 +27,11 @@ import XCTest
 
 final class Jedit_openUITestsLaunchTests: XCTestCase {
 
+    // true にすると、ライト・ダークなど外観の組み合わせごとに起動テストを繰り返す。
+    // macOS ではそのために Mac 本体のシステムの外観を切り替えるので、⌘U のあと
+    // システムがダークのまま残ることがある。起動の確認は現在の外観で 1 回だけ行う。
     override class var runsForEachTargetApplicationUIConfiguration: Bool {
-        true
+        false
     }
 
     override func setUpWithError() throws {
