@@ -784,6 +784,72 @@ class ScalingScrollView: NSScrollView {
         )
     }
 
+    // MARK: - Scroll Wheel (Vertical Layout)
+
+    /// scrollWheel(with:) をオーバーライドすると、AppKit はトラックパッドの
+    /// レスポンシブスクロールを無効にする。ジェスチャーには手を加えないので、互換と明示する。
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+    /// 縦書きでは文章が右から左へ進むので、マウスホイールの縦回転を横スクロールに変える。
+    /// 手前に回す (横書きなら下へ進む) と左へ、つまり文章の先へ進む。
+    /// shift を押しながら回したときは、逆に縦スクロールにする。
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: verticalLayoutWheelEvent(from: event) ?? event)
+    }
+
+    /// 書類が縦書きで表示されているか（連続表示・ページ表示の両方）
+    private var isShowingVerticalLayout: Bool {
+        if let pageView = documentView as? MultiplePageView {
+            return pageView.isVerticalLayout
+        }
+        return (documentView as? NSTextView)?.layoutOrientation == .vertical
+    }
+
+    /// 縦書き用に縦横を入れ替えたホイールイベントを返す。入れ替えの対象でなければ nil。
+    private func verticalLayoutWheelEvent(from event: NSEvent) -> NSEvent? {
+        // トラックパッドや Magic Mouse は phase を持ち、もともと縦横に自由に動かせるので対象外
+        guard event.phase.isEmpty, event.momentumPhase.isEmpty,
+              isShowingVerticalLayout,
+              let documentView = documentView,
+              documentView.frame.width > contentView.bounds.width + 0.5 else { return nil }
+
+        // shift + 縦回転は、システムが横方向のイベントに変えて届ける。
+        // shift なしの横方向は横ホイールの操作なので、そのまま横スクロールさせる。
+        let isShifted = event.modifierFlags.contains(.shift)
+        let deltaX = event.scrollingDeltaX
+        let deltaY = event.scrollingDeltaY
+        let turnsToHorizontal = !isShifted && deltaX == 0 && deltaY != 0
+        let turnsToVertical = isShifted && deltaX != 0 && deltaY == 0
+        guard turnsToHorizontal || turnsToVertical,
+              let cgEvent = event.cgEvent?.copy() else { return nil }
+
+        // (行単位, 固定小数点, ピクセル単位) の移動量。行単位を書き込むと残りの 2 つも
+        // 書き換えられるので、必ずこの順に設定する。
+        let axis1: [CGEventField] = [.scrollWheelEventDeltaAxis1,
+                                     .scrollWheelEventFixedPtDeltaAxis1,
+                                     .scrollWheelEventPointDeltaAxis1]
+        let axis2: [CGEventField] = [.scrollWheelEventDeltaAxis2,
+                                     .scrollWheelEventFixedPtDeltaAxis2,
+                                     .scrollWheelEventPointDeltaAxis2]
+        // どちらの軸に入っているかは shift の扱いしだいなので、値のあるほうを使う
+        let deltas = zip(axis1, axis2).map { field1, field2 -> Double in
+            let value = cgEvent.getDoubleValueField(field1)
+            return value != 0 ? value : cgEvent.getDoubleValueField(field2)
+        }
+        let (target, cleared) = turnsToHorizontal ? (axis2, axis1) : (axis1, axis2)
+        // 縦の「下へ」は負、横の「左へ」は正なので、横にするときは符号を反転する
+        let sign: Double = turnsToHorizontal ? -1 : 1
+        for field in cleared {
+            cgEvent.setDoubleValueField(field, value: 0)
+        }
+        for (field, delta) in zip(target, deltas) {
+            cgEvent.setDoubleValueField(field, value: delta * sign)
+        }
+        // 残しておくと、もう一度縦横を入れ替えられてしまう
+        cgEvent.flags.remove(.maskShift)
+        return NSEvent(cgEvent: cgEvent)
+    }
+
     // MARK: - Gesture Handling
 
     override func magnify(with event: NSEvent) {
