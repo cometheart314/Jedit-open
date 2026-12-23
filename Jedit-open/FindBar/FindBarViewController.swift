@@ -624,22 +624,43 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         updateToggleAppearance(wholeWordToggle)
     }
 
-    /// 検索欄に途中で改行を含む文字列 (前後の改行は除去済み) がペーストされたとき、
-    /// 挿入する文字列を返す。改行を `\n` にし、正規表現モードへ切り替える。
+    /// 検索欄・置換欄に途中で改行を含む文字列 (前後の改行は除去済み) がペーストされた
+    /// ときの処理。正規表現モードへ切り替え、ペーストした文字どおりに検索・置換される
+    /// 正規表現 (改行は `\n`) を挿入させる。
     ///
-    /// 正規表現がオフだった場合は、ペーストした文字どおりに一致するよう各行の
-    /// メタ文字 (`.` `(` `*` など) をエスケープする。既にオンだった場合は、
-    /// パターンとして貼ったものとみなしてエスケープしない。
-    /// CRLF・CR は LF 1 つとして扱う。U+2028/U+2029 はそのまま残す。
-    private func regexPatternForMultilinePaste(_ text: String) -> String {
-        let wasRegex = findEngine.options.useRegex
+    /// 正規表現が既にオンでもエスケープする。オンの状態は次回以降も残るので、
+    /// オンかどうかで扱いを変えると、続けてペーストした 2 つ目の欄だけ
+    /// `$` や `(` が特別な意味を持ってしまう。
+    ///
+    /// オフだった場合は、両方の欄に入っていた文字列も正規表現に書き換えて、
+    /// 切り替えの前後で意味が変わらないようにする。
+    private func multilinePaste(of text: String, isReplacement: Bool) -> FindFieldEditor.MultilinePaste {
+        let convert: @MainActor (String) -> String = isReplacement
+            ? FindEngine.regexReplacement(insertingLiteral:)
+            : FindEngine.regexPattern(matchingLiteral:)
+        guard !findEngine.options.useRegex else {
+            return .init(text: convert(text), convertExisting: nil)
+        }
+
+        let wasWholeWord = findEngine.options.wholeWord
         enableRegexMode()
-        let lines = text
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
-        let parts = wasRegex ? lines : lines.map { NSRegularExpression.escapedPattern(for: $0) }
-        return parts.joined(separator: "\\n")
+
+        // もう一方の欄。こちらはフォーカスがないので stringValue を直接書き換える
+        if isReplacement {
+            let searchText = searchField.stringValue
+            if !searchText.isEmpty {
+                let pattern = FindEngine.regexPattern(matchingLiteral: searchText)
+                // Whole Word はオフになるので、パターン側に単語境界を書いて引き継ぐ
+                searchField.stringValue = wasWholeWord ? "\\b\(pattern)\\b" : pattern
+            }
+            // 検索欄の controlTextDidChange は来ないので、色と検索結果をここで更新する
+            findEngine.searchText = searchField.stringValue
+            updateSearchFieldAppearance()
+            performIncrementalSearch()
+        } else {
+            replaceField.stringValue = FindEngine.regexReplacement(insertingLiteral: replaceField.stringValue)
+        }
+        return .init(text: convert(text), convertExisting: convert)
     }
 
     @objc private func showRegexHelp(_ sender: Any?) {
@@ -1281,8 +1302,8 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             self?.recolorAfterBeginEditing()
         }
         // 複数行のペーストは改行を \n にして正規表現で探す
-        (searchField.cell as? FindSearchFieldCell)?.multilinePasteTransform = { [weak self] text in
-            self?.regexPatternForMultilinePaste(text) ?? text
+        (searchField.cell as? FindSearchFieldCell)?.multilinePasteHandler = { [weak self] text in
+            self?.multilinePaste(of: text, isReplacement: false)
         }
         searchField.controlSize = .small
         searchField.wantsLayer = true
@@ -1375,6 +1396,10 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         Self.makeSingleLineScrollable(replaceField)
         (replaceField as? FindReplaceField)?.didBeginFieldEditing = { [weak self] in
             self?.recolorAfterBeginEditing()
+        }
+        // 複数行のペーストは改行を \n にして正規表現の置換文字列にする
+        (replaceField.cell as? FindReplaceFieldCell)?.multilinePasteHandler = { [weak self] text in
+            self?.multilinePaste(of: text, isReplacement: true)
         }
         replaceField.controlSize = .small
         replaceRow.addSubview(replaceField)
@@ -1845,9 +1870,8 @@ enum RegexHelpPresenter {
 /// 標準のフィールドエディタは、ペーストされた文字列に含まれる改行をスペースへ
 /// 置き換える。行を丸ごとコピーした文字列 (末尾に改行が付く) をペーストすると
 /// 末尾に見えないスペースが残り、検索が一致しなくなる。
-/// ここではペースト時に前後の改行を取り除く。途中の改行は、検索欄では
-/// `multilinePasteTransform` で `\n` にして正規表現へ切り替え、置換欄では
-/// 従来どおりスペースへ置き換える。
+/// ここではペースト時に前後の改行を取り除く。途中に改行があれば
+/// `multilinePasteHandler` で正規表現 (改行は `\n`) に変換する。
 final class FindFieldEditor: LiteralSearchTextView {
 
     /// 選択範囲の属性。文字色の上書きは常に外す。
@@ -1864,9 +1888,17 @@ final class FindFieldEditor: LiteralSearchTextView {
         }
     }
 
-    /// 途中に改行を含む文字列がペーストされたときに、挿入する文字列を作る。
+    /// 途中に改行を含む文字列をペーストした結果。
+    struct MultilinePaste {
+        /// 挿入する文字列。
+        let text: String
+        /// 欄に残る文字列 (選択範囲の前と後) の変換。nil ならそのまま残す。
+        let convertExisting: (@MainActor (String) -> String)?
+    }
+
+    /// 途中に改行を含む文字列がペーストされたときに呼ばれ、挿入する内容を返す。
     /// 渡すのは前後の改行を取り除いた文字列。nil なら途中の改行をスペースにする。
-    var multilinePasteTransform: ((String) -> String)?
+    var multilinePasteHandler: ((String) -> MultilinePaste?)?
 
     /// ペースト文字列を検索フィールド向けに整える。
     /// 前後の改行は捨て、途中の改行 (CRLF は 1 つとして) はスペースにする。
@@ -1886,12 +1918,26 @@ final class FindFieldEditor: LiteralSearchTextView {
             return
         }
         let trimmed = string.trimmingCharacters(in: .newlines)
-        if let transform = multilinePasteTransform,
-           trimmed.rangeOfCharacter(from: .newlines) != nil {
-            insertText(transform(trimmed), replacementRange: selectedRange())
+        if trimmed.rangeOfCharacter(from: .newlines) != nil,
+           let paste = multilinePasteHandler?(trimmed) {
+            insert(paste)
             return
         }
         insertText(Self.sanitizedForFindField(string), replacementRange: selectedRange())
+    }
+
+    private func insert(_ paste: MultilinePaste) {
+        let selection = selectedRange()
+        guard let convert = paste.convertExisting else {
+            insertText(paste.text, replacementRange: selection)
+            return
+        }
+        // 取り消しが 1 回で済むよう、前後の文字列ごと 1 度に差し替える
+        let current = string as NSString
+        let head = convert(current.substring(to: selection.location)) + paste.text
+        let tail = convert(current.substring(from: NSMaxRange(selection)))
+        insertText(head + tail, replacementRange: NSRange(location: 0, length: current.length))
+        setSelectedRange(NSRange(location: (head as NSString).length, length: 0))
     }
 
     // 検索欄が大きなフォントのとき、プレースホルダはこのエディタの下でセルが描いている
@@ -1933,9 +1979,9 @@ private final class FindFieldEditorProvider {
 
     func fieldEditor() -> NSTextView { editor }
 
-    var multilinePasteTransform: ((String) -> String)? {
-        get { editor.multilinePasteTransform }
-        set { editor.multilinePasteTransform = newValue }
+    var multilinePasteHandler: ((String) -> FindFieldEditor.MultilinePaste?)? {
+        get { editor.multilinePasteHandler }
+        set { editor.multilinePasteHandler = newValue }
     }
 }
 
@@ -2035,10 +2081,10 @@ final class FindSearchField: NSSearchField {
 final class FindSearchFieldCell: NSSearchFieldCell {
     private let editorProvider = FindFieldEditorProvider()
 
-    /// 途中に改行を含む文字列がペーストされたときの変換 (`FindFieldEditor` 参照)。
-    var multilinePasteTransform: ((String) -> String)? {
-        get { editorProvider.multilinePasteTransform }
-        set { editorProvider.multilinePasteTransform = newValue }
+    /// 途中に改行を含む文字列がペーストされたときの処理 (`FindFieldEditor` 参照)。
+    var multilinePasteHandler: ((String) -> FindFieldEditor.MultilinePaste?)? {
+        get { editorProvider.multilinePasteHandler }
+        set { editorProvider.multilinePasteHandler = newValue }
     }
 
     /// 枠と文字を自前で描くか。標準の高さに収まらないフォントのときに立てる。
@@ -2169,6 +2215,12 @@ final class FindReplaceField: NSTextField {
 
 final class FindReplaceFieldCell: NSTextFieldCell {
     private let editorProvider = FindFieldEditorProvider()
+
+    /// 途中に改行を含む文字列がペーストされたときの処理 (`FindFieldEditor` 参照)。
+    var multilinePasteHandler: ((String) -> FindFieldEditor.MultilinePaste?)? {
+        get { editorProvider.multilinePasteHandler }
+        set { editorProvider.multilinePasteHandler = newValue }
+    }
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? {
         editorProvider.fieldEditor()
