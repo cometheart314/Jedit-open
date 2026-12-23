@@ -246,7 +246,7 @@ class FindEngine {
 
     /// 文字列そのものに一致する正規表現を返す。メタ文字をエスケープし、
     /// 改行 (CRLF・CR は LF 1 つとして扱う) は `\n` と書く。
-    static func regexPattern(matchingLiteral text: String) -> String {
+    nonisolated static func regexPattern(matchingLiteral text: String) -> String {
         return linesNormalizingNewlines(of: text)
             .map { NSRegularExpression.escapedPattern(for: $0) }
             .joined(separator: "\\n")
@@ -254,7 +254,7 @@ class FindEngine {
 
     /// 正規表現モードの置換文字列として、文字列そのものを挿入するものを返す。
     /// 置換側で特別な意味を持つのは `\` と `$` だけなので、その 2 つをエスケープする。
-    static func regexReplacement(insertingLiteral text: String) -> String {
+    nonisolated static func regexReplacement(insertingLiteral text: String) -> String {
         return linesNormalizingNewlines(of: text)
             .map {
                 $0.replacingOccurrences(of: "\\", with: "\\\\")
@@ -263,7 +263,7 @@ class FindEngine {
             .joined(separator: "\\n")
     }
 
-    private static func linesNormalizingNewlines(of text: String) -> [String] {
+    nonisolated private static func linesNormalizingNewlines(of text: String) -> [String] {
         return text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
