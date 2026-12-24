@@ -518,6 +518,11 @@ class JeditTextView: NSTextView {
             }
         }
 
+        // 文末の空行には文字がなく、ルーラーで設定した段落スタイルは typingAttributes
+        // にしか残らない。カーソルが動かない再設定で失われないよう控えておく。
+        let keptParagraphStyle = isCaretStayingInEmptyLastLine(ranges)
+            ? typingAttributes[.paragraphStyle] : nil
+
         let selectedLength = ranges.reduce(0) { $0 + $1.rangeValue.length }
         let defersUpdates = !stillSelecting && selectedLength >= Self.deferredSelectionUpdateThreshold
         if defersUpdates { isDeferringSelectionUpdates = true }
@@ -552,22 +557,27 @@ class JeditTextView: NSTextView {
             var attrs = textStorage.attributes(at: attrIndex, effectiveRange: nil)
             // リンク属性は持ち越さない（リンク文字列の直後でリンクが継続するのを防ぐ）
             attrs.removeValue(forKey: .link)
-            // 表 (NSTextTable) のセルは改行で区切られるため、あるセルの先頭に
-            // カーソルを置くと「直前の文字」は前のセル末尾の改行になる。その段落
-            // スタイルをそのまま持ち越すと、入力した文字が前のセルに属する段落
-            // として挿入され、表の枠が壊れる。カーソル位置自身とセル (textBlocks)
-            // が食い違う場合は、カーソル位置の段落スタイルを優先する。
-            if attrIndex != firstRange.location,
-               firstRange.location < textStorage.length,
-               let styleAtCaret = textStorage.attribute(.paragraphStyle, at: firstRange.location,
-                                                        effectiveRange: nil) as? NSParagraphStyle {
-                let borrowedBlocks = (attrs[.paragraphStyle] as? NSParagraphStyle)?.textBlocks ?? []
-                if borrowedBlocks != styleAtCaret.textBlocks {
-                    attrs[.paragraphStyle] = styleAtCaret
-                }
+            // 段落の先頭では「直前の文字」が前の段落の改行になる。その段落スタイルを
+            // 持ち越すと、入力した文字のスタイルが段落全体に及び、空行にルーラーで
+            // 設定したタブが消えたり、表のセルの枠が壊れたりする。段落スタイルは
+            // 常にカーソルのある段落のものを使う。
+            if firstRange.location < textStorage.length {
+                attrs[.paragraphStyle] = textStorage.attribute(
+                    .paragraphStyle, at: firstRange.location, effectiveRange: nil)
+            } else if let keptParagraphStyle {
+                attrs[.paragraphStyle] = keptParagraphStyle
             }
             typingAttributes = attrs
         }
+    }
+
+    /// 文末の空行 (改行の後ろで、文字がない行) にあるカーソルが、同じ位置に設定し直されるかどうか
+    private func isCaretStayingInEmptyLastLine(_ ranges: [NSValue]) -> Bool {
+        guard ranges.count == 1, let range = ranges.first?.rangeValue,
+              range.length == 0, range == selectedRange(),
+              let text = textStorage?.string as NSString?,
+              range.location > 0, range.location == text.length else { return false }
+        return text.paragraphRange(for: range).length == 0
     }
 
     // MARK: - Mouse Events
