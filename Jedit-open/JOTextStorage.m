@@ -220,6 +220,23 @@ static NSString * const JOCantSeparateChars = @"CantSeparateChars";
     else if (lineBreakingType == 2)
     { // No wordwrapping
         ret = NSMaxRange(aRange) - 1;
+
+        // 絵文字など複数の UTF-16 単位からなる文字の途中を返すと、レイアウトが同じ行を
+        // 繰り返して終わらなくなるため、文字の先頭に戻す
+        NSString *text = [self string];
+        if (ret < [text length])
+        {
+            NSRange cluster = [text rangeOfComposedCharacterSequenceAtIndex:ret];
+            if (cluster.location < ret)
+            {
+                if (cluster.location > aRange.location) {
+                    ret = cluster.location;
+                } else {
+                    // 1 文字だけで行に収まらないとき。行の先頭に戻すと進まないので、文字の後ろで折り返す
+                    ret = NSMaxRange(cluster);
+                }
+            }
+        }
     }
     else
     {
