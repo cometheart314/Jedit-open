@@ -902,8 +902,14 @@ class JeditTextView: NSTextView {
             clipView.setBoundsOrigin(NSPoint(x: clipView.bounds.origin.x, y: baseY))
             scrollView.reflectScrolledClipView(clipView)
         }
-        if abs(dy) > content.height / 2 || caret.minX < content.minX - 2 || caret.maxX > content.maxX + 2 {
+        // 「折り返さない」の長い行では、端から 1pt でも出るとキャレットが見えなくなる。
+        // isLocationAlreadyVisible は 2pt まで見えている扱いにするので、その判定を通さない。
+        let isOutsideHorizontally = caret.minX < content.minX || caret.maxX + 1 > content.maxX
+        if abs(dy) > content.height / 2 || isOutsideHorizontally {
+            let wasRevealing = isPerformingExplicitReveal
+            isPerformingExplicitReveal = isOutsideHorizontally || wasRevealing
             scrollRangeToVisible(selectedRange())
+            isPerformingExplicitReveal = wasRevealing
         } else if abs(dy) > 0.01 {
             scrollClipView(of: scrollView, byY: dy)
         }
