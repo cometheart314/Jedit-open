@@ -833,6 +833,88 @@ class JeditTextView: NSTextView {
         scrollView.reflectScrolledClipView(clipView)
     }
 
+    // MARK: - 入力時のスクロール位置
+
+    /// 入力の処理中か。true の間は AppKit の自動スクロールを止め、処理のあとで
+    /// `keepingScrollPositionForInput` がまとめて位置を決める。
+    private var isDeferringScrollForInput = false
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        keepingScrollPositionForInput {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        keepingScrollPositionForInput {
+            super.insertText(string, replacementRange: replacementRange)
+        }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        keepingScrollPositionForInput { super.deleteBackward(sender) }
+    }
+
+    /// 1 回の入力の前後で表示位置を保ち、キャレットがはみ出したぶんだけスクロールする。
+    ///
+    /// 横書きは非連続レイアウトなので、1 回の入力の途中で本文の高さが一時的に縮む。
+    /// 書類の末尾では、そのとき AppKit が位置を押し戻し、そのあとの追従で戻すため、
+    /// 変換中に画面が跳ねていた。また、長い変換文字列が一度に 2 行以上折り返したり、
+    /// 仮の位置にあった段落が入力で組み直されたりして、キャレットが 1 行より多く
+    /// はみ出すと、AppKit がキャレットを画面の中央へ寄せて大きく飛んでいた。
+    /// 途中の動きは無視し、処理が済んでから、入力前の位置を基準に 1 回だけ決める。
+    ///
+    /// 入力前にキャレットが画面外にあるときと、画面の半分より大きく離れたとき
+    /// (長い文章の貼り付けなど) は、従来どおり AppKit に任せる。
+    private func keepingScrollPositionForInput(_ edit: () -> Void) {
+        guard !isDeferringScrollForInput, !isInsideScrollRangeToVisible, !suppressScrollRangeToVisible,
+              !isVerticalTextLayout,
+              let scrollView = enclosingScrollView, scrollView.documentView === self,
+              let before = caretRect(at: selectedRange().location),
+              before.maxY > visibleContentRect.minY, before.minY < visibleContentRect.maxY + 2 else {
+            edit()
+            return
+        }
+        let clipView = scrollView.contentView
+        let savedOrigin = clipView.bounds.origin
+
+        isDeferringScrollForInput = true
+        edit()
+        isDeferringScrollForInput = false
+
+        // 本文が短くなって末尾を越えるときは、AppKit と同じく末尾までに収める
+        var bounds = clipView.bounds
+        bounds.origin.y = savedOrigin.y
+        let constrained = clipView.constrainBoundsRect(bounds).origin.y
+        // 収まっているのに画素へ丸められただけの差では動かさない
+        let baseY = abs(constrained - savedOrigin.y) < 1 ? savedOrigin.y : constrained
+
+        let location = selectedRange().location
+        guard let caret = caretRect(at: location) else { return }
+        let content = visibleContentRect.offsetBy(dx: 0, dy: baseY - clipView.bounds.origin.y)
+        var dy: CGFloat = 0
+        if caret.maxY > content.maxY {
+            dy = caret.maxY - content.maxY
+        } else if caret.minY < content.minY {
+            dy = caret.minY - content.minY
+        }
+        if clipView.bounds.origin.y != baseY {
+            clipView.setBoundsOrigin(NSPoint(x: clipView.bounds.origin.x, y: baseY))
+            scrollView.reflectScrolledClipView(clipView)
+        }
+        // 「折り返さない」の長い行では、端から 1pt でも出るとキャレットが見えなくなる。
+        // isLocationAlreadyVisible は 2pt まで見えている扱いにするので、その判定を通さない。
+        let isOutsideHorizontally = caret.minX < content.minX || caret.maxX + 1 > content.maxX
+        if abs(dy) > content.height / 2 || isOutsideHorizontally {
+            let wasRevealing = isPerformingExplicitReveal
+            isPerformingExplicitReveal = isOutsideHorizontally || wasRevealing
+            scrollRangeToVisible(selectedRange())
+            isPerformingExplicitReveal = wasRevealing
+        } else if abs(dy) > 0.01 {
+            scrollClipView(of: scrollView, byY: dy)
+        }
+    }
+
     /// 指定位置のキャレット矩形 (テキストビュー座標系)。面積を持たないときは nil。
     ///
     /// 縦書きでは `boundingRect(forGlyphRange: length=0)` が `width=0, height=行高さ` の
@@ -851,8 +933,14 @@ class JeditTextView: NSTextView {
                 actualCharacterRange: nil
             )
             endRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-        } else {
+        } else if isVerticalTextLayout || glyphCount == 0
+                    || layoutManager.extraLineFragmentRect.height > 0 {
             endRect = layoutManager.extraLineFragmentRect
+        } else {
+            // 改行で終わらない書類の末尾。最後の文字の右端がキャレットの位置になる
+            let last = layoutManager.boundingRect(
+                forGlyphRange: NSRange(location: glyphCount - 1, length: 1), in: textContainer)
+            endRect = NSRect(x: last.maxX, y: last.minY, width: 0, height: last.height)
         }
         guard endRect.width > 0 || endRect.height > 0 else { return nil }
         return endRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
@@ -909,6 +997,7 @@ class JeditTextView: NSTextView {
     /// isPerformingScrollCommand で素通しにし、それ以外の AppKit の自動補正だけを抑制する。
     /// キャレットが画面外にあるときは通すので、カーソル追従は保たれる。
     override func scroll(_ point: NSPoint) {
+        if isDeferringScrollForInput { return }
         // 縦書きは対象外。座標系の都合で可視判定が当てにならず、カーソル追従まで
         // 止めてしまう (isLocationAlreadyVisible のコメント参照)。
         // 他のどの判定よりも先に返して、縦書きでは完全に素通しにする。
@@ -1028,6 +1117,7 @@ class JeditTextView: NSTextView {
     }
 
     override func scrollRangeToVisible(_ range: NSRange) {
+        if isDeferringScrollForInput { return }
         if suppressScrollRangeToVisible { return }
         // レイアウト中の再帰呼び出しを防止（テーブル挿入後のペースト等で
         // calculateStatistics → layout → scrollRangeToVisible → layout の
@@ -1055,6 +1145,7 @@ class JeditTextView: NSTextView {
     /// 入力毎に画面が勝手にスクロールする (特に日本語 IME 入力中、縦書きで顕著)。
     /// キャレットが既に画面内なら不要な自動補正とみなして抑制する。
     override func scrollToVisible(_ rect: NSRect) -> Bool {
+        if isDeferringScrollForInput { return false }
         // scrollRangeToVisible(length>0) の内部処理由来 (super.scrollRangeToVisible の
         // 中から呼ばれる) は通す。これがペースト範囲を見せる本来のスクロールを担う。
         // ユーザーが明示的に頼んだスクロール (選択を中央へ 等) も通す。
