@@ -250,7 +250,40 @@ class JeditTextView: NSTextView {
             }
         }
 
-        super.setFrameSize(size)
+        keepingScrollPositionOnHeightChange(to: size) {
+            super.setFrameSize(size)
+        }
+    }
+
+    /// 高さだけが変わるとき、AppKit がスクロール位置を画素に丸め直して生じるずれを戻す。
+    ///
+    /// 横書きは非連続レイアウトなので、日本語入力の変換中は 1 打鍵ごとに高さが推定値と
+    /// 実測値の間を行き来する (実測: 1152 → 1405 → 1152)。NSClipView は documentView の
+    /// frame が変わるたびに位置を画素へ丸め、位置が半画素にあると毎回同じ向きに 1 画素
+    /// 動くため、入力行が少しずつ下がっていた。この経路は scroll(_:) / scrollToVisible(_:) /
+    /// scrollRangeToVisible(_:) を通らないので、そちらのガードでは止められない。
+    ///
+    /// 戻すのは丸めとみなせる 1 画素程度の動きだけ。本文が短くなって位置が押し戻された
+    /// ときのような大きな動きは AppKit に任せる。
+    private func keepingScrollPositionOnHeightChange(to newSize: NSSize, _ resize: () -> Void) {
+        guard !isVerticalTextLayout,
+              newSize.width == frame.width, newSize.height != frame.height,
+              let clipView = enclosingScrollView?.contentView,
+              clipView.documentView === self else {
+            resize()
+            return
+        }
+        let savedOrigin = clipView.bounds.origin
+        resize()
+
+        let pixelsPerPoint = clipView.convertToBacking(NSSize(width: 1, height: 1)).height
+        guard pixelsPerPoint > 0 else { return }
+        let shift = abs(clipView.bounds.origin.y - savedOrigin.y)
+        guard shift > 0, shift <= 1.01 / pixelsPerPoint else { return }
+        // 書類の末尾を越える位置には戻さない
+        let maxY = frame.maxY + clipView.contentInsets.bottom - clipView.bounds.height
+        guard savedOrigin.y <= maxY else { return }
+        clipView.setBoundsOrigin(NSPoint(x: clipView.bounds.origin.x, y: savedOrigin.y))
     }
 
     /// 設定変更時に、いまの「文末の余白」の設定で frame を計算し直す。
@@ -763,7 +796,6 @@ class JeditTextView: NSTextView {
         guard !isVerticalTextLayout,
               let caret = caretRect(at: location),
               let scrollView = enclosingScrollView else { return false }
-        let clipView = scrollView.contentView
         let content = visibleContentRect
         guard caret.minX >= content.minX - 2, caret.maxX <= content.maxX + 2 else { return false }
 
@@ -777,11 +809,28 @@ class JeditTextView: NSTextView {
             return false
         }
 
+        scrollClipView(of: scrollView, byY: dy)
+        return true
+    }
+
+    /// 縦に dy だけスクロールする。行き先は画素に揃え、端数は動かす向きへ切り上げる
+    /// (見せたい行が端で欠けないように)。
+    ///
+    /// 半画素の位置に止めると、そのあと高さが変わるたびに AppKit の丸めで表示がずれる
+    /// (keepingScrollPositionOnHeightChange 参照)。
+    private func scrollClipView(of scrollView: NSScrollView, byY dy: CGFloat) {
+        let clipView = scrollView.contentView
         var bounds = clipView.bounds
         bounds.origin.y += dy
+        let pixelsPerPoint = clipView.convertToBacking(NSSize(width: 1, height: 1)).height
+        if pixelsPerPoint > 0 {
+            // 計算誤差で 1 画素余分に動かないよう、わずかな端数は無視する
+            let pixels = bounds.origin.y * pixelsPerPoint
+            let aligned = dy > 0 ? (pixels - 0.01).rounded(.up) : (pixels + 0.01).rounded(.down)
+            bounds.origin.y = aligned / pixelsPerPoint
+        }
         clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
         scrollView.reflectScrolledClipView(clipView)
-        return true
     }
 
     /// 指定位置のキャレット矩形 (テキストビュー座標系)。面積を持たないときは nil。
@@ -951,11 +1000,7 @@ class JeditTextView: NSTextView {
         }
         guard abs(dy) > 0.5 else { return true }
 
-        let clipView = scrollView.contentView
-        var bounds = clipView.bounds
-        bounds.origin.y += dy
-        clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
-        scrollView.reflectScrolledClipView(clipView)
+        scrollClipView(of: scrollView, byY: dy)
         return true
     }
 
