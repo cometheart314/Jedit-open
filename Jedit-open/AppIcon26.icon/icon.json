@@ -1,21 +1,22 @@
 {
   "fill" : {
-    "solid" : "extended-gray:0.00000,1.00000"
+    "solid" : "srgb:0.90196,0.31765,0.00000,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
           "hidden" : false,
-          "image-name" : "black-J 2.png",
-          "name" : "black-J 2",
+          "image-name" : "orange-J.png",
+          "name" : "orange-J",
           "position" : {
             "scale" : 1,
             "translation-in-points" : [
               0,
               0
             ]
-          }
+          },
+          "glass" : false
         }
       ],
       "shadow" : {
@@ -23,7 +24,7 @@
         "opacity" : 0.5
       },
       "translucency" : {
-        "enabled" : true,
+        "enabled" : false,
         "value" : 0.5
       }
     }
