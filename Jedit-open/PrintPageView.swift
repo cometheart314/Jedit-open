@@ -82,7 +82,7 @@ class PrintPageView: NSView {
     private let originalInvisibleOptions: InvisibleCharacterOptions
 
     // レイアウト
-    private let layoutManager: NSLayoutManager
+    private let layoutManager: InvisibleCharacterLayoutManager
     private var printTextStorage: NSTextStorage?  // layoutManagerが参照するため保持が必要
     private var textContainers: [NSTextContainer] = []
     private var numberOfPages: Int = 0

@@ -231,6 +231,28 @@ extension JeditTextView {
         }
     }
 
+    /// 現在行のあるテキストコンテナ。空の書類や、本文にフォーカスがないときなど、1 つに決まらないときは nil。
+    private func lineCursorContainer() -> NSTextContainer? {
+        guard let layoutManager, (window?.firstResponder as? JeditTextView)?.layoutManager === layoutManager,
+              let length = textStorage?.length, length > 0, let range = activeCursorRange() else { return nil }
+        if range.location >= length, !layoutManager.extraLineFragmentRect.isEmpty { return layoutManager.extraLineFragmentTextContainer }
+        return layoutManager.textContainer(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min(range.location, length - 1)),
+                                           effectiveRange: nil)
+    }
+
+    /// `textViews` (同じ書類の同じペインのもの) の現在行を描き直させる。
+    /// ページごとに行を調べると、何百ページもある書類では入力やカーソルの移動のたびに時間がかかるので、
+    /// ページ表示では、カーソルのあるページと、前に描いたページだけにする。
+    static func invalidateLineCursors(of textViews: [JeditTextView]) {
+        guard textViews.count > 1, let first = textViews.first, let container = first.lineCursorContainer() else {
+            textViews.forEach { $0.invalidateLineCursorRegion() }
+            return
+        }
+        for textView in textViews where textView.lineCursorLastDrawnRect != nil || textView.textContainer === container {
+            textView.invalidateLineCursorRegion()
+        }
+    }
+
     /// 同ウィンドウのすべての JeditTextView で invalidateLineCursorRegion を呼ぶ。
     /// ページ表示モードで複数 textView がカーソル位置を共有するため、選択変更/responder 変化の
     /// たびにブロードキャストすることで、旧 textView のハイライトクリアと新 textView の描画を

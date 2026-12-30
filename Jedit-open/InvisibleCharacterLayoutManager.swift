@@ -70,6 +70,52 @@ class InvisibleCharacterLayoutManager: NSLayoutManager {
     /// 不可視文字の色
     var invisibleCharacterColor: NSColor = NSColor.tertiaryLabelColor
 
+    // MARK: - ページごとの行数・段落数
+
+    private var pageLineIndexIfUsed: PageLineIndex?
+
+    /// ページ表示と印刷で使う、ページごとの行数・段落数。初めて使ったときから、変わったページを覚え始める。
+    var pageLineIndex: PageLineIndex {
+        if let index = pageLineIndexIfUsed { return index }
+        let index = PageLineIndex(layoutManager: self)
+        pageLineIndexIfUsed = index
+        return index
+    }
+
+    override func setLineFragmentRect(_ fragmentRect: NSRect, forGlyphRange glyphRange: NSRange, usedRect: NSRect) {
+        super.setLineFragmentRect(fragmentRect, forGlyphRange: glyphRange, usedRect: usedRect)
+        guard let index = pageLineIndexIfUsed else { return }
+        index.didLayOutLine(in: textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true))
+    }
+
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions,
+                                 range newCharRange: NSRange, changeInLength delta: Int,
+                                 invalidatedRange invalidatedCharRange: NSRange) {
+        pageLineIndexIfUsed?.setStale()
+        super.processEditing(for: textStorage, edited: editMask, range: newCharRange,
+                             changeInLength: delta, invalidatedRange: invalidatedCharRange)
+    }
+
+    override func invalidateLayout(forCharacterRange charRange: NSRange, actualCharacterRange actualCharRange: NSRangePointer?) {
+        pageLineIndexIfUsed?.setStale()
+        super.invalidateLayout(forCharacterRange: charRange, actualCharacterRange: actualCharRange)
+    }
+
+    override func textContainerChangedGeometry(_ container: NSTextContainer) {
+        pageLineIndexIfUsed?.setStale()
+        super.textContainerChangedGeometry(container)
+    }
+
+    override func insertTextContainer(_ container: NSTextContainer, at index: Int) {
+        pageLineIndexIfUsed?.setStale()
+        super.insertTextContainer(container, at: index)
+    }
+
+    override func removeTextContainer(at index: Int) {
+        if let pageIndex = pageLineIndexIfUsed { pageIndex.didRemove(textContainers[index]) }
+        super.removeTextContainer(at: index)
+    }
+
     // MARK: - 不可視文字のシンボル
 
     private let returnSymbol = "↩"           // U+21A9 改行

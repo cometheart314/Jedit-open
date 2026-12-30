@@ -44,16 +44,23 @@ extension NSLayoutManager {
         let count = numberOfGlyphs
         var ranges: [ObjectIdentifier: NSRange] = [:]
         var glyph = 0
-        while glyph < count {
-            var range = NSRange(location: NSNotFound, length: 0)
-            guard let container = textContainer(forGlyphAt: glyph, effectiveRange: &range, withoutAdditionalLayout: true),
-                  range.location != NSNotFound, NSMaxRange(range) > glyph else { break }
-            ranges[ObjectIdentifier(container)] = range
-            glyph = NSMaxRange(range)
+        func collect() {
+            while glyph < count {
+                var range = NSRange(location: NSNotFound, length: 0)
+                guard let container = textContainer(forGlyphAt: glyph, effectiveRange: &range, withoutAdditionalLayout: true),
+                      range.location != NSNotFound, NSMaxRange(range) > glyph else { return }
+                ranges[ObjectIdentifier(container)] = range
+                glyph = NSMaxRange(range)
+            }
         }
-        // まだ組んでいないところがあれば、今までどおり組ませて求める。
-        guard glyph >= count || ranges[ObjectIdentifier(last)] != nil else {
-            return containers.map { characterRange(forGlyphRange: glyphRange(for: $0), actualGlyphRange: nil) }
+        collect()
+        if glyph < count, ranges[ObjectIdentifier(last)] == nil {
+            // まだ組んでいないところがあれば、組ませてから続きをたどる。途中まで組んだところでページごとに
+            // glyphRange(for:) を呼ぶと、1000 ページで 10 秒以上止まる。
+            _ = glyphRange(for: last)
+            ranges.removeAll()
+            glyph = 0
+            collect()
         }
         return containers.map {
             characterRange(forGlyphRange: ranges[ObjectIdentifier($0)] ?? NSRange(location: count, length: 0), actualGlyphRange: nil)
@@ -249,7 +256,8 @@ extension EditorWindowController {
         repeat {
             let page = layout.nextPage[target] ?? 0
             let count = target == .scrollView1 ? textContainers1.count : textContainers2.count
-            if page >= count { createPages(count: 8, for: layoutManager, in: scrollView, target: target) }
+            // 最後のページを組む前に、次のページを用意する (理由は appendPages)。
+            if page + 1 >= count { appendPages(count: 8, to: layoutManager, in: scrollView, target: target) }
             layoutManager.ensureLayout(for: target == .scrollView1 ? textContainers1[page] : textContainers2[page])
             layout.nextPage[target] = page + 1
         } while CACurrentMediaTime() < deadline

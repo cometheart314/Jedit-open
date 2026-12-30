@@ -75,7 +75,7 @@ class MultiplePageView: NSView {
     }
 
     // 行番号描画用のtextViews参照
-    weak var layoutManager: NSLayoutManager?
+    weak var layoutManager: InvisibleCharacterLayoutManager?
 
     // ダークモード対応の色（プレーンテキストとリッチテキストで共通）
     var lineColor: NSColor {

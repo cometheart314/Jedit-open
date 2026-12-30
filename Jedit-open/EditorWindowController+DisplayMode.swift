@@ -207,35 +207,36 @@ extension EditorWindowController {
             // 禁則処理の変更は lineBreakBeforeIndex の結果に影響するため、
             // 全レイアウトを無効化する。
             //
-            // ただし invalidate の後にページ表示モードで addPage を呼ぶと、
-            // addPage 内の `textView.isSelectable = true` 等が setNeedsDisplayInRect
+            // ただし invalidate の後にページ表示モードでページを足すと、
+            // その中の `textView.isSelectable = true` 等が setNeedsDisplayInRect
             // 経由で `_glyphRangeForBoundingRect(... okToFillHoles:YES)` を走らせ、
-            // 無効化された範囲の穴埋めを試みてデリゲート addPage を無限に要求するため
+            // 無効化された範囲の穴埋めを試みてデリゲートがページの追加を無限に要求するため
             // フリーズする。
             //
             // そこで順序を: ①事前に余分なページを追加（レイアウトがまだ有効なので穴埋め不要）
             // → ②その後で invalidate → ③再描画時は既に十分なコンテナがあるので
-            // デリゲートが addPage を追加せずに済む、とする。
+            // デリゲートがページを追加せずに済む、とする。
 
             // ① 事前にページを多めに確保（この時点ではレイアウトは有効なので再入ループ無し）
             if displayMode == .page {
                 let extraPages = 20
                 if let lm1 = layoutManager1, let sv1 = scrollView1 {
-                    for _ in 0..<extraPages {
-                        addPage(to: lm1, in: sv1, for: .scrollView1)
-                    }
+                    addPages(count: extraPages, to: lm1, in: sv1, for: .scrollView1)
                 }
                 if let lm2 = layoutManager2, let sv2 = scrollView2, !(sv2.isHidden) {
-                    for _ in 0..<extraPages {
-                        addPage(to: lm2, in: sv2, for: .scrollView2)
-                    }
+                    addPages(count: extraPages, to: lm2, in: sv2, for: .scrollView2)
                 }
             }
 
             // ② レイアウトを無効化
             let fullRange = NSRange(location: 0, length: textStorage.length)
             for layoutManager in textStorage.layoutManagers {
-                layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+                if displayMode == .page, let first = layoutManager.textContainers.first {
+                    // 末尾が改行の書類で全文の範囲を指定して無効にすると、AppKit が組み直しを終えられず固まる。
+                    layoutManager.textContainerChangedGeometry(first)
+                } else {
+                    layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+                }
             }
             lastAddPageLayoutedChar.removeAll()
 
@@ -353,7 +354,7 @@ extension EditorWindowController {
 
     /// 渡された layoutManager が、その target の「現在の」layoutManager かどうか。
     ///
-    /// ページ関連の処理 (addPage / checkForLayoutIssues) はレイアウトパスの外に出すため
+    /// ページ関連の処理 (addPages / checkForLayoutIssues) はレイアウトパスの外に出すため
     /// layoutManager を捕まえた状態で非同期にスケジュールされる。その間に
     /// setupTextViews() がビューを作り直す (リッチ⇄プレーン切替、表示モード変更など) と、
     /// 遅れて発火したブロックが古い layoutManager に対して働き、新しい
@@ -367,7 +368,8 @@ extension EditorWindowController {
         }
     }
 
-    internal func addPage(to layoutManager: NSLayoutManager, in scrollView: NSScrollView, for target: ScrollViewTarget) {
+    /// 本文が入りきらなくなったときに、後ろにページを足す。
+    internal func addPages(count: Int, to layoutManager: NSLayoutManager, in scrollView: NSScrollView, for target: ScrollViewTarget) {
         // 古い layoutManager 向けの遅延ブロックは破棄する（上記コメント参照）
         guard isCurrentLayoutManager(layoutManager, for: target) else { return }
 
@@ -376,101 +378,37 @@ extension EditorWindowController {
         isAddingPage = true
         defer { isAddingPage = false }
 
-        var textContainers: [NSTextContainer]
-        var textViews: [NSTextView]
-        var pagesView: MultiplePageView?
+        appendPages(count: count, to: layoutManager, in: scrollView, target: target)
+        // 縦書きではページが増えると、前からあるページも右へずれる。
+        updateAllTextViewFrames(for: target)
+    }
 
-        switch target {
-        case .scrollView1:
-            textContainers = textContainers1
-            textViews = textViews1
-            pagesView = pagesView1
-        case .scrollView2:
-            textContainers = textContainers2
-            textViews = textViews2
-            pagesView = pagesView2
+    /// 後ろにページを作り、今まで最後だったページをもう組んであれば、そこから組み直させる。
+    ///
+    /// 後ろにページがないページは、下の余白が入らない行まで詰め込む。AppKit はあとでページを足しても組み直さず、
+    /// 前の方を編集して後ろまで組み直したときに、改ページがずれる (印刷とも合わない)。
+    internal func appendPages(count: Int, to layoutManager: NSLayoutManager, in scrollView: NSScrollView, target: ScrollViewTarget) {
+        let last = layoutManager.textContainers.last
+        let unlaid = layoutManager.firstUnlaidGlyphIndex()
+        var lastPageStart: Int?
+        var glyph = unlaid - 1
+        while glyph >= 0 {
+            var range = NSRange(location: NSNotFound, length: 0)
+            let container = layoutManager.textContainer(forGlyphAt: glyph, effectiveRange: &range, withoutAdditionalLayout: true)
+            if let container {
+                if container === last, range.location != NSNotFound { lastPageStart = range.location }
+                break
+            }
+            // どのページにも入りきらなかった文字は、組み終わっていてもコンテナがない。その手前を見る。
+            glyph = range.location != NSNotFound && range.location <= glyph ? range.location - 1 : -1
         }
-
-        guard let pagesView = pagesView else { return }
-
-        let textContainerSize = pagesView.documentSizeInPage
-
-        // 新しいTextContainerを作成
-        let textContainer = NSTextContainer(containerSize: textContainerSize)
-        textContainer.widthTracksTextView = false
-        textContainer.heightTracksTextView = false
-
-        // LayoutManagerにTextContainerを追加
-        layoutManager.addTextContainer(textContainer)
-
-        // textContainers 配列を「TextView を作る前」に更新する。
-        //
-        // 理由: 直後の textView 構築 + isSelectable/isEditable などのプロパティ設定は
-        // setNeedsDisplayInRect → fill-holes 経由で同期的に layoutManager デリゲート
-        // (didCompleteLayoutFor:atEnd:) を発火させ得る。そこから layoutFinishedFlag=true
-        // 経路に入ると `setNumberOfPages(currentContainers.count)` が走る。配列更新が
-        // 関数末尾だと、ここで参照される `textContainers1.count` がまだ古い値のため
-        // 「実際は N+1 ページなのに setNumberOfPages(N) で確定」となり、最後のページが
-        // 認識されない (ランドスケープで顕在化していた "2/2" バグ)。
-        textContainers.append(textContainer)
-        switch target {
-        case .scrollView1:
-            textContainers1 = textContainers
-        case .scrollView2:
-            textContainers2 = textContainers
+        createPages(count: count, for: layoutManager, in: scrollView, target: target)
+        if let lastPageStart {
+            layoutManager.invalidateLayout(
+                forCharacterRange: layoutManager.characterRange(
+                    forGlyphRange: NSRange(location: lastPageStart, length: unlaid - lastPageStart), actualGlyphRange: nil),
+                actualCharacterRange: nil)
         }
-
-        // 一時的なフレームでTextViewを作成（後でupdateAllTextViewFramesで更新される、画像クリック対応）
-        let tempFrame = NSRect(x: 0, y: 0, width: textContainerSize.width, height: textContainerSize.height)
-        let textView = JeditTextView(frame: tempFrame, textContainer: textContainer)
-        textView.isEditable = !(textDocument?.presetData?.view.preventEditing ?? false)
-        textView.isSelectable = true
-        textView.allowsUndo = true
-        textView.isHorizontallyResizable = false
-        textView.isVerticallyResizable = false
-        textView.autoresizingMask = []
-        textView.textContainerInset = NSSize(width: 0, height: 0)
-        // リッチテキスト書類の場合はisRichTextとimportsGraphicsを設定
-        let isPlainTextNewPage = textDocument?.documentType == .plain
-        textView.isRichText = !isPlainTextNewPage
-        textView.importsGraphics = !isPlainTextNewPage
-        // 書類の色設定（背景色・キャレット・選択色）を反映
-        applyDocumentColors(toNewPageTextView: textView)
-        textView.minSize = NSSize(width: 0, height: 0)
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.usesInspectorBar = isInspectorBarVisible
-        textView.usesRuler = true
-        textView.usesFindBar = false
-        textView.isIncrementalSearchingEnabled = true
-        // ImageResizeControllerを設定
-        textView.imageResizeController = imageResizeController
-
-        // レイアウト方向の設定は addPage 内では行わない。
-        // NSTextView.setLayoutOrientation は対象コンテナのレイアウトを無効化するため、
-        // 縦書きでページ表示の際、addPage が NSLayoutManager の fill-holes パス中に
-        // 呼ばれると「新コンテナに流し込み→orientation 変更で再無効化→もう一度流し込み」
-        // を外側ループが無限に繰り返してフリーズする（横書きや連続モードでは発生しない）。
-        //
-        // ここでは設定せず、addPage 完了後の updateAllTextViewFrames で
-        // レイアウトパスの外側で一括設定する。
-
-        // 一時的に非表示（フレームはupdateAllTextViewFramesで更新される）
-        textView.isHidden = true
-
-        // textViews を append (textContainers は上で前倒し済み)
-        textViews.append(textView)
-
-        // pagesViewにTextViewを追加（まだ表示位置は未設定）
-        pagesView.addSubview(textView)
-
-        // textViews1/2 を更新 (textContainers1/2 は上で更新済み)
-        switch target {
-        case .scrollView1:
-            textViews1 = textViews
-        case .scrollView2:
-            textViews2 = textViews
-        }
-
     }
 
     internal func removeExcessPages(from layoutManager: NSLayoutManager, in scrollView: NSScrollView, for target: ScrollViewTarget) {
@@ -560,7 +498,8 @@ extension EditorWindowController {
     }
 
     /// レイアウト完了後の遅延チェック：問題があれば修正
-    internal func checkForLayoutIssues(layoutManager: NSLayoutManager, scrollView: NSScrollView, target: ScrollViewTarget, retryCount: Int = 0) {
+    internal func checkForLayoutIssues(layoutManager: NSLayoutManager, scrollView: NSScrollView, target: ScrollViewTarget, retryCount: Int = 0,
+                                       previousLaidOut: Int? = nil) {
         // ビュー再構築後に遅れて届いた古い layoutManager 向けのチェックは破棄する
         guard isCurrentLayoutManager(layoutManager, for: target) else { return }
 
@@ -581,6 +520,16 @@ extension EditorWindowController {
         guard let textStorage = layoutManager.textStorage else { return }
         let textLength = textStorage.length
 
+        // AppKit がまだ後ろを組んでいる途中なら、進んでいる間は待つ (ここで調べると残りを一度に組ませて止まる)。
+        let laidOut = layoutManager.firstUnlaidCharacterIndex()
+        if laidOut < textLength, laidOut != previousLaidOut {
+            scheduleLayoutCheck(layoutManager: layoutManager, scrollView: scrollView, target: target, previousLaidOut: laidOut)
+            return
+        }
+
+        // 足したページの枠は、組み終わったあとに TextKit が整数に丸めることがあるので、元に戻す。
+        updateAllTextViewFrames(for: target)
+
         // レイアウトマネージャに実際に存在するコンテナのセットを取得
         let validContainers = Set(layoutManager.textContainers)
 
@@ -593,12 +542,23 @@ extension EditorWindowController {
         // 全コンテナの文字範囲を確認
         var totalLayoutedChars = 0
         var emptyContainerCount = 0
+        var lastLayoutedChar = 0
         // レイアウトマネージャに存在するコンテナだけを確認
         for charRange in layoutManager.characterRanges(of: currentContainers.filter { validContainers.contains($0) }) {
             if charRange.length > 0 {
                 totalLayoutedChars += charRange.length
+                lastLayoutedChar = max(lastLayoutedChar, NSMaxRange(charRange))
             } else {
                 emptyContainerCount += 1
+            }
+        }
+
+        // 組み直しやページの増減が済む前に数えた行数・ページ数を、書類情報に残さない。
+        defer {
+            if let document = textDocument, let pagesView1,
+               isStatisticsLayoutIncomplete || document.statistics.totalPages != pagesView1.numberOfPages {
+                isStatisticsLayoutIncomplete = false
+                scheduleStatisticsUpdate()
             }
         }
 
@@ -629,6 +589,11 @@ extension EditorWindowController {
             for textView in textViews {
                 textView.needsDisplay = true
             }
+        } else if lastLayoutedChar < textLength, lastOverflow[target].map({ $0 != (lastLayoutedChar, textLength) }) ?? true {
+            // 末尾で改行を続けて入力したときなど、クールダウン中に入りきらなくなった文字がある場合は、ページを足す
+            lastOverflow[target] = (lastLayoutedChar, textLength)
+            addPages(count: pagesNeeded(after: lastLayoutedChar, textLength: textLength, pageCount: currentContainers.count),
+                     to: layoutManager, in: scrollView, for: target)
         }
     }
 

@@ -3554,7 +3554,10 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     // 誤判定されてページ追加が止まり、推定ページ数より後ろのページが作られなかった。
     //
     // レイアウトチェックのワークアイテム（デバウンス用）
-    private var layoutCheckWorkItem: [ScrollViewTarget: DispatchWorkItem] = [:]
+    var layoutCheckWorkItem: [ScrollViewTarget: DispatchWorkItem] = [:]
+    // 遅延チェックで最後にページを足したときの、入りきった文字数と書類の長さ（1 ページに入らないものがあるとき、
+    // 足し続けないように）
+    var lastOverflow: [ScrollViewTarget: (laidOut: Int, length: Int)] = [:]
     // レイアウト完了後のクールダウン期間終了時刻
     var layoutCooldownUntil: [ScrollViewTarget: Date] = [:]
     // 前回 addPage 時点でレイアウト済みだった文字位置
@@ -3567,7 +3570,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     // (キーは container を保持する layoutManager のオブジェクト ID)
     // 編集後にレイアウトが再フローして glyph がコンテナ間を移動したとき、
     // 影響を受けた container の textView を再描画させるための差分検出用。
-    private var lastContainerCharRanges: [ObjectIdentifier: [NSRange]] = [:]
+    private var lastContainerCharRanges: [ObjectIdentifier: (ranges: [NSRange], textLength: Int)] = [:]
 
     func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor textContainer: NSTextContainer?, atEnd layoutFinishedFlag: Bool) {
         // デバッグ出力（必要時のみ有効化）
@@ -3603,8 +3606,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
             // 最後のコンテナでレイアウトが完了していない場合、新しいページを追加
             if isLastContainerInLM && !layoutFinishedFlag {
-                // クールダウン期間中はページ追加をスキップ
+                // クールダウン期間中はページ追加をスキップ。入りきらない文字が残っていれば、あとの遅延チェックで足す
                 if let cooldownUntil = layoutCooldownUntil[target], Date() < cooldownUntil {
+                    scheduleLayoutCheck(layoutManager: layoutManager, scrollView: scrollView, target: target)
                     return
                 }
 
@@ -3642,7 +3646,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                             DispatchQueue.main.async { [weak self] in
                                 guard let self = self else { return }
                                 self.isAddPageScheduled.remove(target)
-                                self.addPage(to: layoutManager, in: scrollView, for: target)
+                                let count = self.pagesNeeded(after: lastLayoutedChar, textLength: totalCharacters, pageCount: lmContainers.count)
+                                self.addPages(count: count, to: layoutManager, in: scrollView, for: target)
                             }
                         }
                     }
@@ -3663,14 +3668,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             defer {
                 isUpdatingPages = false
                 // 処理完了後、遅延チェックをスケジュール（デバウンス：毎回リセット）
-                layoutCheckWorkItem[target]?.cancel()
-                let workItem = DispatchWorkItem { [weak self] in
-                    self?.layoutCheckWorkItem[target] = nil
-                    self?.layoutCooldownUntil[target] = nil  // クールダウンをクリア
-                    self?.checkForLayoutIssues(layoutManager: layoutManager, scrollView: scrollView, target: target)
-                }
-                layoutCheckWorkItem[target] = workItem
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
+                scheduleLayoutCheck(layoutManager: layoutManager, scrollView: scrollView, target: target)
             }
 
             // すべてのテキストがレイアウト済みか確認
@@ -3702,7 +3700,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // 押し出されたとき、前ページ側に旧描画が残る (ゴースト) 問題が発生する。
             // それを防ぐためここで差分検出して needsDisplay を立てる。
             let lmKey = ObjectIdentifier(layoutManager)
-            let prevRanges = lastContainerCharRanges[lmKey] ?? []
+            let (prevRanges, prevLength) = lastContainerCharRanges[lmKey] ?? ([], 0)
             var newRanges: [NSRange] = []
             let currentTextViews = target == .scrollView1 ? textViews1 : textViews2
             // キャッシュ配列に layoutManager 未所属のコンテナが紛れていると
@@ -3714,13 +3712,18 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 }
                 newRanges.append(charRange)
 
-                // 前回と異なる範囲を持つ container は再描画
+                // 前回と異なる範囲を持つ container は再描画。編集した所より後ろのページは、入っている文字が
+                // 同じでも位置が増減した文字数だけずれるので、書類の終わりから数えた位置が同じなら変わって
+                // いないとみなす (何百ページもの描き直しを頼むと、1 文字の入力のたびに画面が止まる)。
                 let prev = i < prevRanges.count ? prevRanges[i] : NSRange(location: NSNotFound, length: 0)
-                if !NSEqualRanges(prev, charRange), i < currentTextViews.count {
+                let isSame = prev.length == charRange.length && prev.location != NSNotFound
+                    && (prev.location == charRange.location
+                        || prevLength - prev.location == textLength - charRange.location)
+                if !isSame, i < currentTextViews.count {
                     currentTextViews[i].needsDisplay = true
                 }
             }
-            lastContainerCharRanges[lmKey] = newRanges
+            lastContainerCharRanges[lmKey] = (newRanges, textLength)
 
             // 行番号は MultiplePageView が glyph レイアウトに基づいてページ余白に描画する。
             // フォントの大きく/小さく等で行送りが変わると、ページ数が同じでも各行の
@@ -3757,6 +3760,28 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         }
     }
 
+    /// 遅延チェックを予約し直す（デバウンス）。
+    func scheduleLayoutCheck(layoutManager: NSLayoutManager, scrollView: NSScrollView, target: ScrollViewTarget,
+                             previousLaidOut: Int? = nil) {
+        layoutCheckWorkItem[target]?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.layoutCheckWorkItem[target] = nil
+            self?.layoutCooldownUntil[target] = nil  // クールダウンをクリア
+            self?.checkForLayoutIssues(layoutManager: layoutManager, scrollView: scrollView, target: target,
+                                       previousLaidOut: previousLaidOut)
+        }
+        layoutCheckWorkItem[target] = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
+    }
+
+    /// 入りきらない文字のために足すページ数の見積もり。
+    /// 文字を大きくしたときなどは何百ページも足りなくなり、1 ページ足すたびに全ページの枠を決め直すと何分も
+    /// かかるので、まとめて足す (余りはあとで取り除く)。
+    func pagesNeeded(after laidOut: Int, textLength: Int, pageCount: Int) -> Int {
+        let charsPerPage = max(1, laidOut / max(1, pageCount))
+        return max(1, min(500, (textLength - laidOut) / charsPerPage))
+    }
+
     /// 全テキストビューのフレームとレイアウト方向を更新
     /// ページ表示モードでページ設定のスケールをテキストビューに反映する。
     ///
@@ -3770,8 +3795,12 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
               frameSize.width > 0, frameSize.height > 0 else { return }
         let logicalSize = NSSize(width: frameSize.width / scale,
                                  height: frameSize.height / scale)
-        if abs(textView.bounds.size.width - logicalSize.width) > 0.01
-            || abs(textView.bounds.size.height - logicalSize.height) > 0.01 {
+        // 縦書きのテキストビューは bounds が 90 度回っていて、幅と高さが入れ替わる。そのまま比べると
+        // いつも違うとみなし、全ページに毎回設定し直してしまう。
+        let current = textView.layoutOrientation == .vertical
+            ? NSSize(width: textView.bounds.height, height: textView.bounds.width) : textView.bounds.size
+        if abs(current.width - logicalSize.width) > 0.01
+            || abs(current.height - logicalSize.height) > 0.01 {
             textView.setBoundsSize(logicalSize)
         }
     }
@@ -3794,7 +3823,14 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         let orientation: NSLayoutManager.TextLayoutOrientation = isVerticalLayout ? .vertical : .horizontal
 
         for (index, tv) in textViews.enumerated() {
-            tv.frame = pagesView.documentRect(forPageNumber: index)
+            // 同じ枠でも設定し直すと、ページごとにルーラーの更新や描き直しが起き、何百ページもある書類では
+            // 1 文字の入力のたびに画面が止まる。変わったページだけ設定する。
+            let frame = pagesView.documentRect(forPageNumber: index)
+            if tv.frame.size != frame.size {
+                tv.frame = frame
+            } else if tv.frame.origin != frame.origin {
+                tv.setFrameOrigin(frame.origin)
+            }
             // レイアウト方向が異なる場合のみ設定（不要な再レイアウトを避ける）
             if tv.layoutOrientation != orientation {
                 tv.setLayoutOrientation(orientation)
@@ -3825,6 +3861,11 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     /// 統計計算をスケジュールするための DispatchWorkItem（coalescing 用）
     var statisticsWorkItem: DispatchWorkItem?
+    /// 文字数・単語数を数える処理 (バックグラウンド)。まだ始まっていなければ取り消せる。
+    var statisticsCountItem: DispatchWorkItem?
+    /// ページ表示の組み直しの途中で行数を数えたか。
+    var isStatisticsLayoutIncomplete = false
+    let statisticsQueue = DispatchQueue(label: "jp.co.artman21.Jedit.statistics", qos: .userInitiated)
     /// スプリット時にペイン間で選択範囲を揃える処理の予約 (デバウンス用)
     var selectionSyncWorkItem: DispatchWorkItem?
     /// 選択範囲を相手ペインへ写している最中 (相手ペインからの通知で再予約しないため)

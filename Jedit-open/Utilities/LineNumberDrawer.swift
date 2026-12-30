@@ -51,7 +51,7 @@ class LineNumberDrawer {
 
     /// 行番号描画に必要な情報
     struct DrawingInfo {
-        let layoutManager: NSLayoutManager
+        let layoutManager: InvisibleCharacterLayoutManager
         let lineNumberMode: LineNumberMode
         let isVerticalLayout: Bool
         let lineNumberFont: NSFont
@@ -78,71 +78,32 @@ class LineNumberDrawer {
         let layoutManager = info.layoutManager
         guard pageNumber < layoutManager.textContainers.count else { return }
 
-        let textContainer = layoutManager.textContainers[pageNumber]
-        let glyphRange = layoutManager.glyphRange(for: textContainer)
-
-        guard glyphRange.length > 0 else { return }
+        // まだ組んでいないところがあれば、このページまで組む
+        if layoutManager.firstUnlaidGlyphIndex() < layoutManager.numberOfGlyphs {
+            layoutManager.ensureLayout(for: layoutManager.textContainers[pageNumber])
+        }
+        // 描くたびに先頭から数えると長い書類で画面が止まるので、ページごとに覚えてあるものを使う
+        guard let page = layoutManager.pageLineIndex.page(at: pageNumber) else { return }
 
         let attributes: [NSAttributedString.Key: Any] = [
             .font: info.lineNumberFont,
             .foregroundColor: info.lineNumberColor
         ]
 
-        // 前のページまでの行数/パラグラフ数をカウント
-        var startingNumber = 1
-
         switch info.lineNumberMode {
         case .none:
             return
 
         case .paragraph:
-            // 前のページまでのパラグラフ数をカウント
-            if pageNumber > 0, let textStorage = layoutManager.textStorage {
-                let firstContainer = layoutManager.textContainers[0]
-                let firstGlyphRange = layoutManager.glyphRange(for: firstContainer)
-                let firstCharRange = layoutManager.characterRange(forGlyphRange: firstGlyphRange, actualGlyphRange: nil)
-
-                let prevContainer = layoutManager.textContainers[pageNumber - 1]
-                let prevGlyphRange = layoutManager.glyphRange(for: prevContainer)
-                let prevCharRange = layoutManager.characterRange(forGlyphRange: prevGlyphRange, actualGlyphRange: nil)
-
-                let rangeStart = firstCharRange.location
-                let rangeEnd = min(prevCharRange.location + prevCharRange.length, textStorage.length)
-
-                if rangeEnd > rangeStart {
-                    let searchRange = NSRange(location: rangeStart, length: rangeEnd - rangeStart)
-                    // textStorage.string は使うたびに全文を Swift の String に写すので、長い書類では
-                    // 描画のたびに画面が止まる。NSString のまま数える。
-                    var paragraphCount = 0
-                    textStorage.mutableString.enumerateSubstrings(in: searchRange, options: [.byParagraphs, .substringNotRequired]) { _, _, _, _ in
-                        paragraphCount += 1
-                    }
-                    startingNumber = paragraphCount + 1
-                }
-            }
-
-            drawParagraphNumbers(for: textContainer, layoutManager: layoutManager,
-                                 startingNumber: startingNumber, isVerticalLayout: info.isVerticalLayout,
+            drawParagraphNumbers(forGlyphRange: page.glyphs, layoutManager: layoutManager,
+                                 startingNumber: page.paragraphsBefore + 1, isVerticalLayout: info.isVerticalLayout,
                                  pageRect: pageRect, docRect: docRect, attributes: attributes,
                                  lineNumberRightMargin: info.lineNumberRightMargin,
                                  textContainerPadding: info.textContainerPadding)
 
         case .row:
-            // 前のページまでの行数をカウント
-            if pageNumber > 0 {
-                for i in 0..<pageNumber {
-                    let container = layoutManager.textContainers[i]
-                    let containerGlyphRange = layoutManager.glyphRange(for: container)
-                    // 表のセルは同じ高さに並ぶので、見た目の行で数える。座標はページごと。
-                    var tracker = VisualRowTracker()
-                    layoutManager.enumerateLineFragments(forGlyphRange: containerGlyphRange) { rect, _, _, _, _ in
-                        if tracker.startsNewRow(rect) { startingNumber += 1 }
-                    }
-                }
-            }
-
-            drawRowNumbers(for: textContainer, layoutManager: layoutManager,
-                          startingNumber: startingNumber, isVerticalLayout: info.isVerticalLayout,
+            drawRowNumbers(forGlyphRange: page.glyphs, layoutManager: layoutManager,
+                          startingNumber: page.rowsBefore + 1, isVerticalLayout: info.isVerticalLayout,
                           pageRect: pageRect, docRect: docRect, attributes: attributes,
                           lineNumberRightMargin: info.lineNumberRightMargin,
                           textContainerPadding: info.textContainerPadding)
@@ -151,7 +112,7 @@ class LineNumberDrawer {
 
     // MARK: - Private Drawing Methods
 
-    private static func drawParagraphNumbers(for textContainer: NSTextContainer, layoutManager: NSLayoutManager,
+    private static func drawParagraphNumbers(forGlyphRange glyphRange: NSRange, layoutManager: NSLayoutManager,
                                               startingNumber: Int, isVerticalLayout: Bool,
                                               pageRect: NSRect, docRect: NSRect,
                                               attributes: [NSAttributedString.Key: Any],
@@ -159,21 +120,11 @@ class LineNumberDrawer {
                                               textContainerPadding: CGFloat) {
         guard let textStorage = layoutManager.textStorage else { return }
 
-        let glyphRange = layoutManager.glyphRange(for: textContainer)
         let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
 
         guard charRange.length > 0 else { return }
 
         var currentParagraphNumber = startingNumber
-
-        // 前のパラグラフと同じパラグラフから始まっているかチェック
-        if charRange.location > 0 {
-            let prevCharIndex = charRange.location - 1
-            let prevChar = textStorage.mutableString.character(at: prevCharIndex)
-            if prevChar != 0x0A && prevChar != 0x0D {  // 改行でない場合、前のパラグラフの続き
-                currentParagraphNumber -= 1
-            }
-        }
 
         var drawnParagraphs = Set<Int>()
         // 表の同じ行の 2 つ目からのセルの段落には描かない (1 つ目のセルの番号と重なる)。
@@ -215,15 +166,12 @@ class LineNumberDrawer {
         }
     }
 
-    private static func drawRowNumbers(for textContainer: NSTextContainer, layoutManager: NSLayoutManager,
+    private static func drawRowNumbers(forGlyphRange glyphRange: NSRange, layoutManager: NSLayoutManager,
                                         startingNumber: Int, isVerticalLayout: Bool,
                                         pageRect: NSRect, docRect: NSRect,
                                         attributes: [NSAttributedString.Key: Any],
                                         lineNumberRightMargin: CGFloat,
                                         textContainerPadding: CGFloat) {
-        let glyphRange = layoutManager.glyphRange(for: textContainer)
-        guard glyphRange.length > 0 else { return }
-
         var rowNumber = startingNumber
         var tracker = VisualRowTracker()
 

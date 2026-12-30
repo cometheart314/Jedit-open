@@ -55,7 +55,9 @@ extension EditorWindowController {
         guard let textView = primaryTextView else { return }
 
         // メインスレッドで取得する情報
-        let fullText = document.textStorage.string
+        // textStorage.string は全文を Swift の String に作り直すので、長い書類では入力のたびに時間がかかる。
+        // NSString のまま写し、String にするのはバックグラウンドで行う。
+        let fullText = document.textStorage.mutableString.copy() as! NSString
         let textLength = document.textStorage.length
         let selectedRange: NSRange
         if let firstRange = textView.selectedRanges.first {
@@ -96,7 +98,9 @@ extension EditorWindowController {
 
             // ページモードはページ追加が非同期に走り、レイアウトを強制すると
             // layoutManager に属さないコンテナを掴む恐れがあるので確定させない。
-            // （ページは追加時にレイアウトされるため、読み取りだけで足りる）
+            // （ページは追加時にレイアウトされるため、読み取りだけで足りる。
+            // 行はページごとに数えて覚えてあるものを使い、毎回は数えない）
+            let pageLines = displayMode == .page ? (layoutManager as? InvisibleCharacterLayoutManager)?.pageLineIndex : nil
             if displayMode != .page, textLength > 0 {
                 layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: textLength))
             }
@@ -118,6 +122,17 @@ extension EditorWindowController {
             }
             var locationRowFound = false
 
+            if let pageLines {
+                index = numberOfGlyphs
+                lineCount = pageLines.fragmentCount
+                if let first = pageLines.fragmentIndex(containing: selGlyphStart) {
+                    locationRows = first + 1
+                    locationRowFound = true
+                    if selGlyphEnd > selGlyphStart {
+                        selectionRows = (pageLines.fragmentIndex(containing: selGlyphEnd - 1) ?? lineCount - 1) - first + 1
+                    }
+                }
+            }
             while index < numberOfGlyphs {
                 var lineRange = NSRange()
                 layoutManager.lineFragmentRect(forGlyphAt: index, effectiveRange: &lineRange, withoutAdditionalLayout: true)
@@ -146,12 +161,16 @@ extension EditorWindowController {
             }
             // テキストが空でない場合、最後が改行なら+1
             if textLength > 0 {
-                let lastChar = (fullText as NSString).character(at: textLength - 1)
+                let lastChar = fullText.character(at: textLength - 1)
                 if lastChar == 0x0A || lastChar == 0x0D {
                     lineCount += 1
                 }
             }
             totalRows = max(lineCount, 1)
+            // ページ表示で後ろを組み直している途中なら、全体の行数は前の値のままにし、組み終わったら数え直す
+            // (checkForLayoutIssues)。
+            isStatisticsLayoutIncomplete = pageLines != nil && layoutManager.firstUnlaidCharacterIndex() < textLength
+            if isStatisticsLayoutIncomplete, document.statistics.totalRows > 0 { totalRows = document.statistics.totalRows }
         }
 
         // Pages 計算（メインスレッドで）
@@ -165,22 +184,19 @@ extension EditorWindowController {
                 ? layoutManager.glyphIndexForCharacter(at: selectedRange.location)
                 : layoutManager.numberOfGlyphs
 
-            // textContainers1 は非同期のページ追加・ビュー再構築と一時的にずれることが
-            // あり、layoutManager に属さないコンテナが混じり得る。glyphRange(for:) は
-            // その場合 NSInvalidArgumentException を投げてアプリを落とすため、
-            // 実在するコンテナだけを対象にする（ページ番号を保つため index は維持）。
-            let lmContainerSet = Set(layoutManager.textContainers)
+            // ページごとに glyphRange(for:) を呼ぶと、ページ数の 2 乗の時間がかかって画面が止まるので、
+            // グリフからページを引く。textContainers1 は非同期のページ追加・ビュー再構築と一時的に
+            // ずれることがあるので、見つからなければ最後のページとみなす。
+            func pageIndex(ofGlyph glyph: Int) -> Int? {
+                guard glyph < layoutManager.numberOfGlyphs,
+                      let container = layoutManager.textContainer(forGlyphAt: glyph, effectiveRange: nil,
+                                                                  withoutAdditionalLayout: true) else { return nil }
+                return textContainers1.firstIndex { $0 === container }
+            }
 
             // 選択開始位置のページ番号
-            for (pageIndex, tc) in textContainers1.enumerated() {
-                guard lmContainerSet.contains(tc) else { continue }
-                let tcGlyphRange = layoutManager.glyphRange(for: tc)
-                if NSLocationInRange(selGlyph, tcGlyphRange) || selGlyph < tcGlyphRange.location {
-                    locationPages = pageIndex + 1
-                    break
-                }
-                locationPages = pageIndex + 1  // 最後のページの末尾を超えた場合
-            }
+            let startPage = pageIndex(ofGlyph: selGlyph)
+            locationPages = startPage.map { $0 + 1 } ?? textContainers1.count
 
             // 選択範囲のページ数
             if selectedRange.length > 0 {
@@ -188,21 +204,7 @@ extension EditorWindowController {
                 let endGlyph = (endChar < textLength)
                     ? layoutManager.glyphIndexForCharacter(at: endChar)
                     : layoutManager.numberOfGlyphs
-
-                var startPage = -1
-                var endPage = -1
-                for (pageIndex, tc) in textContainers1.enumerated() {
-                    guard lmContainerSet.contains(tc) else { continue }
-                    let tcGlyphRange = layoutManager.glyphRange(for: tc)
-                    if startPage < 0 && NSLocationInRange(selGlyph, tcGlyphRange) {
-                        startPage = pageIndex
-                    }
-                    if NSLocationInRange(max(endGlyph - 1, 0), tcGlyphRange) {
-                        endPage = pageIndex
-                        break
-                    }
-                }
-                if startPage >= 0 && endPage >= 0 {
+                if let startPage, let endPage = pageIndex(ofGlyph: max(endGlyph - 1, 0)) {
                     selectionPages = endPage - startPage + 1
                 }
             }
@@ -212,9 +214,8 @@ extension EditorWindowController {
         let charCodeLocation = selectedRange.location
         var charCode = ""
         if charCodeLocation < textLength {
-            let charIndex = fullText.index(fullText.startIndex, offsetBy: charCodeLocation, limitedBy: fullText.endIndex) ?? fullText.endIndex
-            if charIndex < fullText.endIndex {
-                let char = fullText[charIndex]
+            // 先頭から文字を数えて進むと長い書類で遅いので、NSString の位置で引く
+            if let char = fullText.substring(with: fullText.rangeOfComposedCharacterSequence(at: charCodeLocation)).first {
                 let scalars = char.unicodeScalars
                 let codePoint = scalars.first!.value
                 let displayChar = Self.displayName(for: codePoint) ?? "'\(char)'"
@@ -226,13 +227,16 @@ extension EditorWindowController {
         }
 
         // テキストのコピーをバックグラウンドに渡す
-        let textCopy = fullText
         let selLoc = selectedRange.location
         let selLen = selectedRange.length
         let countHalfAs05 = DocumentInfoPanelController.shared.countHalfWidthAs05
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let nsText = textCopy as NSString
+        // 長い書類では 1 回に 1 秒近くかかる。続けて入力したときに溜まって重ならないよう 1 つずつ行い、
+        // 待っている間に新しい依頼が来たものは取り消す。
+        statisticsCountItem?.cancel()
+        let countItem = DispatchWorkItem { [weak self] in
+            let nsText = fullText
+            let textCopy = fullText as String
 
             // Whole document の統計（バックグラウンド）
             let totalCharacters = nsText.length
@@ -299,6 +303,8 @@ extension EditorWindowController {
                 self.updateWritingProgressDisplay()
             }
         }
+        statisticsCountItem = countItem
+        statisticsQueue.async(execute: countItem)
     }
 
     // MARK: - Statistics Counting Helpers
