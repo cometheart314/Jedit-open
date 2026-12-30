@@ -323,29 +323,21 @@ class PrintPageView: NSView {
         return ranges[pageIndex]
     }
 
-    /// 一時的なNSTextViewの参照を保持（縦書き設定のレイアウト方向を維持するため）
-    private var tempTextViews: [NSTextView] = []
+    /// 縦書きのページ。
+    /// NSTextContainer の向きはふつう NSTextView の設定で決まるが、印刷ではビューを使わない。
+    /// 向きのためだけに全ページに NSTextView を付けると、ページを足したり除いたりするたびに
+    /// AppKit が全部のビューをたどり、ページ数の 2 乗の時間がかかる。
+    private final class VerticalTextContainer: NSTextContainer {
+        override var layoutOrientation: NSLayoutManager.TextLayoutOrientation { .vertical }
+    }
 
     private func addTextContainer(width: CGFloat, height: CGFloat) {
-        let textContainer = NSTextContainer(containerSize: NSSize(width: width, height: height))
+        let size = NSSize(width: width, height: height)
+        let textContainer = isVerticalLayout ? VerticalTextContainer(size: size) : NSTextContainer(size: size)
         textContainer.widthTracksTextView = false
         textContainer.heightTracksTextView = false
         textContainer.lineFragmentPadding = 5.0
 
-        // 縦書きの場合、NSTextViewを使ってレイアウト方向を設定
-        // NSTextContainer.layoutOrientationは読み取り専用のため、
-        // NSTextView.setLayoutOrientation経由で内部フラグを設定する必要がある
-        // Note: NSTextViewを解放するとレイアウト方向がリセットされるため保持する
-        if isVerticalLayout {
-            let tv = NSTextView(frame: .zero, textContainer: textContainer)
-            tv.setLayoutOrientation(.vertical)
-            // setLayoutOrientationがコンテナサイズを変更するので元に戻す
-            textContainer.containerSize = NSSize(width: width, height: height)
-            tempTextViews.append(tv)
-        }
-
-        // layoutManager には用意が済んでから追加する。追加したあとで上の設定をすると、
-        // そのたびに描き直す範囲を全ページから探すので、ページ数の 2 乗の時間がかかる。
         layoutManager.addTextContainer(textContainer)
 
         textContainers.append(textContainer)
@@ -434,9 +426,6 @@ class PrintPageView: NSView {
             layoutManager.removeTextContainer(at: textContainers.count - 1)
             textContainers.removeLast()
         }
-        // Note: tempTextViews は解放しない。縦書き用の NSTextView は
-        // 外したコンテナを保持しており、印刷中に解放するとレイアウト方向の
-        // 内部状態が壊れるため、印刷操作が終わるまで保持したままにする。
         printTextStorage?.removeLayoutManager(layoutManager)
         printTextStorage = nil
 
