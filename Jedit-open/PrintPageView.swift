@@ -243,33 +243,40 @@ class PrintPageView: NSView {
 
         // テキスト全体のレイアウトが完了するまでページを追加
         // NSLayoutManagerは各コンテナが満杯になると次のコンテナにテキストを流す
+        //
+        // 後ろにコンテナのないページでは、下の余白 (行間やルビの余白) が入らない行も詰めて置かれ、
+        // あとからコンテナを足しても組み直されない。ページ表示と改ページがずれるので、足したら
+        // それまで最後だったページから組み直す。最後のページも同じ条件で組むよう、本文の後ろに
+        // 空のページが 1 つ以上ある状態で終わる (空のページは trimEmptyContainers で除く)。
         let maxPages = 10000  // 安全上限
-        while textContainers.count < maxPages {
+        while true {
             // 全レイアウトを実行
             layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: printTextStorage.length))
 
-            // 最後のコンテナのグリフ範囲を確認
-            let lastContainer = textContainers.last!
-            let glyphRange = layoutManager.glyphRange(for: lastContainer)
+            // 最後のコンテナのグリフ範囲を確認 (空なら、本文はその前のページまでに収まっている)
+            let glyphRange = layoutManager.glyphRange(for: textContainers.last!)
             let totalGlyphs = layoutManager.numberOfGlyphs
-
-            // 全グリフがレイアウト済みなら終了
-            if totalGlyphs == 0 || NSMaxRange(glyphRange) >= totalGlyphs {
+            if totalGlyphs == 0 || glyphRange.length == 0 || textContainers.count >= maxPages {
                 break
             }
 
-            // まだテキストが残っているので、残りに必要なページ数を見積もってまとめて追加する。
+            // まだテキストが残っていれば、残りに必要なページ数を見積もってまとめて追加する。
             // 1 ページずつ追加すると、そのたびに glyphRange(for:) が先頭からコンテナを
             // たどるため O(ページ数²) になり、数千ページの書類で印刷パネルが開かなくなる。
             // 見積もりが足りなければ次の周回で追加し、余った分は trimEmptyContainers で除く。
             let laidOutGlyphs = NSMaxRange(glyphRange)
             let glyphsPerPage = max(1, laidOutGlyphs / textContainers.count)
-            let remainingGlyphs = totalGlyphs - laidOutGlyphs
+            let remainingGlyphs = max(0, totalGlyphs - laidOutGlyphs)
             let estimatedPages = (remainingGlyphs + glyphsPerPage - 1) / glyphsPerPage
-            let pagesToAdd = min(max(1, estimatedPages), maxPages - textContainers.count)
+            let pagesToAdd = min(estimatedPages + 1, maxPages - textContainers.count)
+            let firstStaleCharacter = layoutManager.characterIndexForGlyph(at: glyphRange.location)
             for _ in 0..<pagesToAdd {
                 addTextContainer(width: containerWidth, height: containerHeight)
             }
+            layoutManager.invalidateLayout(
+                forCharacterRange: NSRange(location: firstStaleCharacter,
+                                           length: printTextStorage.length - firstStaleCharacter),
+                actualCharacterRange: nil)
         }
 
         // 不要なコンテナを削除（空のコンテナ）
@@ -324,7 +331,6 @@ class PrintPageView: NSView {
         textContainer.widthTracksTextView = false
         textContainer.heightTracksTextView = false
         textContainer.lineFragmentPadding = 5.0
-        layoutManager.addTextContainer(textContainer)
 
         // 縦書きの場合、NSTextViewを使ってレイアウト方向を設定
         // NSTextContainer.layoutOrientationは読み取り専用のため、
@@ -337,6 +343,10 @@ class PrintPageView: NSView {
             textContainer.containerSize = NSSize(width: width, height: height)
             tempTextViews.append(tv)
         }
+
+        // layoutManager には用意が済んでから追加する。追加したあとで上の設定をすると、
+        // そのたびに描き直す範囲を全ページから探すので、ページ数の 2 乗の時間がかかる。
+        layoutManager.addTextContainer(textContainer)
 
         textContainers.append(textContainer)
     }
