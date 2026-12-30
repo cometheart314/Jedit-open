@@ -117,9 +117,8 @@ protocol SidebarPaneProvider {
 
 /// Pro 版が提供する代替の読み上げエンジン (例: Google Cloud Text-to-Speech)。
 ///
-/// Open の `startSpeaking(_:)` 内で、発話対象の attributed string から speechText
-/// (ルビ置換適用済み) と SpeechSegment 列を組み立てた後、本プロトコルが登録されて
-/// いれば `startSpeaking(...)` に渡して引き継ぐ。Provider が true を返したら
+/// Open の `startSpeaking(_:)` 内で本プロトコルが登録されていれば、発話対象の文章を
+/// 少しずつ取り出すクロージャを `startSpeaking(...)` に渡して引き継ぐ。Provider が true を返したら
 /// Open は AVSpeechSynthesizer 経路を走らせず、Pro 側に発話を委任する。
 /// false を返した場合は従来の Apple 経路にフォールバックする。
 ///
@@ -132,13 +131,13 @@ protocol SpeechEngineProvider {
     /// JeditTextView.isSpeechActive 判定で参照される。
     var isSpeaking: Bool { get }
 
-    /// 発話開始。Open 側で組み立てた speechText (ルビ置換適用済み) と
-    /// SpeechSegment 列を受け取って、自前エンジンで再生する。
+    /// 発話開始。nextPart から speechText (ルビ置換適用済み) と SpeechSegment 列を、
+    /// 読む少し前に少しずつ受け取り (もうなければ nil)、自前エンジンで再生する。
+    /// 長い書類の終わりまでを先に組み立てると、読み始めるまで画面が止まるため。
     /// 成功した (= 引き受けた) 場合は true を返す。false を返した場合、
     /// 呼び出し側 (Open) は Apple フォールバックを実行する。
     func startSpeaking(on textView: NSTextView,
-                       speechText: String,
-                       segments: [SpeechSegment],
+                       nextPart: @escaping () -> (speechText: String, segments: [SpeechSegment])?,
                        safeRange: NSRange,
                        hadSelection: Bool) -> Bool
 

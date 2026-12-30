@@ -165,21 +165,19 @@ extension JeditTextView {
 
         // Pro 版で代替エンジン (Google Cloud TTS 等) が登録されていれば、
         // そちらに引き継いでもらう。Provider が false を返したら Apple 経路を続行。
-        // 全範囲を 1 本の (speechText, segments) にまとめてから渡す。
+        // 文章は少しずつ組み立てて渡す (長い書類の終わりまでを先に組み立てると画面が止まる)。
         // ルビ置換は Open 側で適用されるので Provider は受け取った speechText を
         // そのまま合成に流せばよい。
+        let nsBase = baseString as NSString
         if let provider = FeatureProviderRegistry.shared.speechEngineProvider {
-            let nsBase = baseString as NSString
-            let fullRange = NSRange(location: 0, length: nsBase.length)
-            let built = Self.buildSpeechSegments(from: attrSubstring,
-                                                  paragraphRange: fullRange,
-                                                  docBase: safeRange.location)
-            if !built.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               provider.startSpeaking(on: self,
-                                      speechText: built.speechText,
-                                      segments: built.segments,
-                                      safeRange: safeRange,
-                                      hadSelection: selRange.length > 0) {
+            let parts = SpeechPartReader(text: attrSubstring, base: nsBase)
+            let started = provider.startSpeaking(on: self, nextPart: {
+                parts.next().map {
+                    Self.buildSpeechSegments(from: attrSubstring, base: nsBase,
+                                             paragraphRange: $0, docBase: safeRange.location)
+                }
+            }, safeRange: safeRange, hadSelection: selRange.length > 0)
+            if started {
                 NotificationCenter.default.post(name: .jeditSpeechStateDidChange, object: self)
                 return
             }
@@ -213,65 +211,52 @@ extension JeditTextView {
         // (システム標準の合成音声は 1 つの声で 1 言語しか話せないため、段落単位で
         //  声を切り替える。) 同じ言語コードに対する声の解決結果はキャッシュする。
         var voiceCache: [String: AVSpeechSynthesisVoice?] = [:]
-        func resolveVoice(for text: String) -> (voice: AVSpeechSynthesisVoice?, lang: String?) {
-            let lang = self.dominantLanguageCode(for: text)
-            let key = lang ?? ""
-            if let cached = voiceCache[key] { return (cached, lang) }
-            let v = self.preferredVoice(forDominant: lang)
-            voiceCache[key] = v
-            return (v, lang)
-        }
-        let nsBase = baseString as NSString
-        let fullRange = NSRange(location: 0, length: nsBase.length)
-        var utterances: [(AVSpeechUtterance, [SpeechSegment])] = []
-
-        nsBase.enumerateSubstrings(in: fullRange, options: .byParagraphs) {
-            substring, paraRange, _, _ in
-            guard let substring = substring,
-                  !substring.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return
-            }
-            let built = Self.buildSpeechSegments(
-                from: attrSubstring,
-                paragraphRange: paraRange,
-                docBase: safeRange.location)
-            guard !built.speechText.isEmpty else { return }
-            // この段落の優勢言語に合わせて声と読み上げパラメータを決める。
-            let (paraVoice, paraLang) = resolveVoice(for: substring)
-            let u = AVSpeechUtterance(string: built.speechText)
-            if let paraVoice = paraVoice { u.voice = paraVoice }
-            self.applySpokenContentParameters(forLanguage: paraLang, to: u)
-            u.postUtteranceDelay = Self.paragraphPauseSeconds
-            utterances.append((u, built.segments))
-        }
-
-        if utterances.isEmpty {
-            // 段落区切りが見つからない/全部空白なら単一 utterance にフォールバック。
-            let built = Self.buildSpeechSegments(
-                from: attrSubstring,
-                paragraphRange: fullRange,
-                docBase: safeRange.location)
-            if !built.speechText.isEmpty {
-                let (v, lang) = resolveVoice(for: baseString)
+        let parts = SpeechPartReader(text: attrSubstring, base: nsBase)
+        // delegate が持ち続けるので self は弱参照にする。
+        delegate.nextUtterances = { [weak self] in
+            guard let self, let part = parts.next() else { return nil }
+            var utterances: [(AVSpeechUtterance, [SpeechSegment])] = []
+            nsBase.enumerateSubstrings(in: part, options: .byParagraphs) {
+                substring, paraRange, _, _ in
+                guard let substring = substring,
+                      !substring.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+                let built = Self.buildSpeechSegments(
+                    from: attrSubstring,
+                    base: nsBase,
+                    paragraphRange: paraRange,
+                    docBase: safeRange.location)
+                guard !built.speechText.isEmpty else { return }
+                // この段落の優勢言語に合わせて声と読み上げパラメータを決める。
+                let lang = self.dominantLanguageCode(for: substring)
+                let voice: AVSpeechSynthesisVoice?
+                if let cached = voiceCache[lang ?? ""] {
+                    voice = cached
+                } else {
+                    voice = self.preferredVoice(forDominant: lang)
+                    voiceCache[lang ?? ""] = voice
+                }
                 let u = AVSpeechUtterance(string: built.speechText)
-                if let v = v { u.voice = v }
+                if let voice { u.voice = voice }
                 self.applySpokenContentParameters(forLanguage: lang, to: u)
+                // 書類の終わりや、長い段落を途中で切った所ではポーズを入れない。
+                let end = NSMaxRange(paraRange)
+                if end < nsBase.length, let next = Unicode.Scalar(nsBase.character(at: end)),
+                   CharacterSet.newlines.contains(next) {
+                    u.postUtteranceDelay = Self.paragraphPauseSeconds
+                }
                 utterances.append((u, built.segments))
             }
-        } else {
-            // 最後の段落の後にポーズは不要。
-            utterances[utterances.count - 1].0.postUtteranceDelay = 0
+            return utterances
         }
 
-        guard !utterances.isEmpty else {
+        delegate.enqueueUtterances(on: synthesizer)
+
+        guard !delegate.utteranceSegments.isEmpty else {
             // base text が空白のみ等で発話する内容が無い場合は中断。
             stopAndCleanupSpeech()
             return
-        }
-
-        for (u, segments) in utterances {
-            delegate.utteranceSegments[ObjectIdentifier(u)] = segments
-            synthesizer.speak(u)
         }
 
         NotificationCenter.default.post(name: .jeditSpeechStateDidChange, object: self)
@@ -282,20 +267,22 @@ extension JeditTextView {
     /// ルビ読みを発話するため、speech 文字数と doc 文字数が一致しないことが
     /// ある。それを後段 (willSpeakRange ハンドラ) で扱えるよう、対応関係を
     /// セグメント単位で保持する。
+    /// base は attrStr の文字列 (長い書類では取り出すだけで時間がかかるので、呼び出し元が 1 回だけ取り出す)。
     static func buildSpeechSegments(
         from attrStr: NSAttributedString,
+        base nsBase: NSString,
         paragraphRange: NSRange,
         docBase: Int
     ) -> (speechText: String, segments: [SpeechSegment]) {
-        var speechText = ""
+        // つなぐたびに String の長さを UTF-16 で数え直すと文字数の 2 乗で遅くなるので、NSMutableString で組み立てる。
+        let speechText = NSMutableString()
         var segments: [SpeechSegment] = []
         let rubyKey = NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)
-        let nsBase = attrStr.string as NSString
 
         attrStr.enumerateAttribute(rubyKey, in: paragraphRange, options: []) {
             value, range, _ in
             let docRange = NSRange(location: docBase + range.location, length: range.length)
-            let speechStart = (speechText as NSString).length
+            let speechStart = speechText.length
 
             // CTRubyAnnotation が付いていればルビ読みで置換
             if let cf = value as CFTypeRef?,
@@ -304,8 +291,8 @@ extension JeditTextView {
                 if let cfRubyText = CTRubyAnnotationGetTextForPosition(ruby, .before) {
                     let rubyText = cfRubyText as String
                     if !rubyText.isEmpty {
-                        speechText += rubyText
-                        let speechEnd = (speechText as NSString).length
+                        speechText.append(rubyText)
+                        let speechEnd = speechText.length
                         segments.append(SpeechSegment(
                             speechRange: NSRange(location: speechStart,
                                                  length: speechEnd - speechStart),
@@ -319,8 +306,8 @@ extension JeditTextView {
 
             // 非ルビ範囲: base text を 1:1 で speechText に積む。
             let baseSubstr = nsBase.substring(with: range)
-            speechText += baseSubstr
-            let speechEnd = (speechText as NSString).length
+            speechText.append(baseSubstr)
+            let speechEnd = speechText.length
             segments.append(SpeechSegment(
                 speechRange: NSRange(location: speechStart,
                                      length: speechEnd - speechStart),
@@ -328,7 +315,7 @@ extension JeditTextView {
                 isOpaque: false))
         }
 
-        return (speechText, segments)
+        return (speechText as String, segments)
     }
 
     /// 段落区切りで挟む無音時間 (秒)。
@@ -739,8 +726,26 @@ private final class SpeechHighlightDelegate: NSObject, AVSpeechSynthesizerDelega
     /// 親文字の docRange 全体をハイライトする。
     var utteranceSegments: [ObjectIdentifier: [SpeechSegment]] = [:]
 
+    /// 続きの utterance を文章から作る。もうなければ nil を返す。
+    var nextUtterances: (() -> [(AVSpeechUtterance, [SpeechSegment])]?)?
+
     init(owner: JeditTextView) {
         self.owner = owner
+    }
+
+    /// 話し終えていない utterance が少なくなったら、続きを列に積む。
+    /// (長い書類の終わりまでを先に積むと、読み始めるまで画面が止まる。)
+    func enqueueUtterances(on synthesizer: AVSpeechSynthesizer) {
+        while utteranceSegments.count < 3, let next = nextUtterances {
+            guard let utterances = next() else {
+                nextUtterances = nil
+                return
+            }
+            for (utterance, segments) in utterances {
+                utteranceSegments[ObjectIdentifier(utterance)] = segments
+                synthesizer.speak(utterance)
+            }
+        }
     }
 
     private func onMain(_ block: @escaping () -> Void) {
@@ -784,21 +789,72 @@ private final class SpeechHighlightDelegate: NSObject, AVSpeechSynthesizerDelega
                            didFinish utterance: AVSpeechUtterance) {
         utteranceSegments.removeValue(forKey: ObjectIdentifier(utterance))
         // 段落分割しているので didFinish はキューの utterance ごとに発火する。
-        // 全部終わったら最終クリーンアップ。
-        guard utteranceSegments.isEmpty else { return }
-        onMain { [weak owner] in
-            owner?.stopAndCleanupSpeech()
+        // 続きを積み、もうなければ最終クリーンアップ。
+        onMain { [weak self] in
+            // 止めたあと (delegate を外したあと) に届いたものは無視する。
+            guard let self, synthesizer.delegate === self else { return }
+            self.enqueueUtterances(on: synthesizer)
+            if self.utteranceSegments.isEmpty { self.owner?.stopAndCleanupSpeech() }
         }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                            didCancel utterance: AVSpeechUtterance) {
         // stopSpeaking はキュー全体を一括キャンセルする。キューがあった場合のみ最終クリーンアップ。
+        nextUtterances = nil
         let hadAny = !utteranceSegments.isEmpty
         utteranceSegments.removeAll()
         guard hadAny else { return }
         onMain { [weak owner] in
             owner?.stopAndCleanupSpeech()
         }
+    }
+}
+
+/// 読み上げる文章を、始めから少しずつ (段落の区切りで) 取り出す。
+/// 本の全文のような長い書類でも、読み始めるまでの時間が長さによらないようにするため。
+final class SpeechPartReader {
+    private let text: NSAttributedString
+    private let base: NSString
+    private var position = 0
+    /// 一度に取り出す長さの目安と、段落の区切りを待たずに切る長さ。
+    private static let partLength = 1500
+    private static let maxPartLength = 6000
+
+    init(text: NSAttributedString, base: NSString) {
+        self.text = text
+        self.base = base
+    }
+
+    /// 次に読む範囲。もうなければ nil。
+    func next() -> NSRange? {
+        guard position < base.length else { return nil }
+        let start = position
+        var end = min(start + Self.partLength, base.length)
+        if end < base.length {
+            // 段落の終わりまで。とても長い段落は、文の終わり (なければ文字の境目) で切る。
+            let limit = min(start + Self.maxPartLength, base.length)
+            let rest = NSRange(location: end - 1, length: limit - end + 1)
+            let newline = base.rangeOfCharacter(from: .newlines, options: [], range: rest)
+            if newline.location != NSNotFound {
+                end = NSMaxRange(base.rangeOfComposedCharacterSequence(at: newline.location))
+            } else if limit < base.length {
+                let stop = base.rangeOfCharacter(from: CharacterSet(charactersIn: "。！？!?"), options: .backwards, range: rest)
+                end = stop.location != NSNotFound ? NSMaxRange(stop)
+                    : NSMaxRange(base.rangeOfComposedCharacterSequence(at: limit - 1))
+            } else {
+                end = limit
+            }
+            // ルビの付いた範囲の途中では切らない (読みを 2 回読むため)。
+            if end < base.length {
+                var ruby = NSRange()
+                if text.attribute(NSAttributedString.Key(kCTRubyAnnotationAttributeName as String), at: end - 1, longestEffectiveRange: &ruby,
+                                  in: NSRange(location: start, length: min(base.length, end + 200) - start)) != nil {
+                    end = NSMaxRange(ruby)
+                }
+            }
+        }
+        position = end
+        return NSRange(location: start, length: end - start)
     }
 }
