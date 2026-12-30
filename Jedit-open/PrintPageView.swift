@@ -165,7 +165,7 @@ class PrintPageView: NSView {
         // ルビ・傍点を含む段落の行間 (縦書きでは列間) をエディタと同様に拡張する。
         // これが無いと縦書き印刷で傍点・ルビが右隣の行に重なる。
         // 属性の無い書類では拡張量 0 でページ割り含め従来と同一。
-        lm.delegate = RubyPrintLayoutDelegate.shared
+        lm.delegate = configuration.isPlainText ? RubyPrintLayoutDelegate.plainText : RubyPrintLayoutDelegate.richText
         #endif
         self.layoutManager = lm
 
