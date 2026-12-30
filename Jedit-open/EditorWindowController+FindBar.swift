@@ -131,6 +131,7 @@ extension EditorWindowController {
         if findBarViewController == nil {
             findBarViewController = FindBarViewController()
             findBarViewController!.delegate = self
+            findBarViewController!.isVerticalLayout = isVerticalLayout
         }
 
         let findBar = findBarViewController!

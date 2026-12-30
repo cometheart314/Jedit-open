@@ -136,7 +136,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     var isRulerVisible: Bool = false  // ルーラーの表示状態
     var rulerType: NewDocData.ViewData.RulerType = .character  // ルーラーの単位タイプ
     var invisibleCharacterOptions: InvisibleCharacterOptions = .none  // 不可視文字の表示オプション
-    var isVerticalLayout: Bool = false  // 縦書きレイアウト
+    var isVerticalLayout: Bool = false {  // 縦書きレイアウト
+        didSet { findBarViewController?.isVerticalLayout = isVerticalLayout }
+    }
     var lineWrapMode: LineWrapMode = .windowWidth  // 行折り返しモード（Continuousモード用）
     var fixedWrapWidthInChars: Int = 80  // 固定幅（fixedWidthモード用、文字数）
 

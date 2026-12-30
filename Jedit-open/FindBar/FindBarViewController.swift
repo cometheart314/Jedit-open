@@ -47,8 +47,8 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     // Find row
     private let searchField: NSSearchField = FindSearchField()
     private let insertPatternButton = NSButton()
-    private let previousButton = NSButton()
-    private let nextButton = NSButton()
+    private let leftArrowButton = NSButton()
+    private let rightArrowButton = NSButton()
     private let matchCountLabel = NSTextField(labelWithString: "")
     private let caseSensitiveToggle = NSButton()
     private let regexToggle = NSButton()
@@ -68,6 +68,13 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
 
     private(set) var isReplaceMode: Bool = false
     private(set) var currentResult: FindResult = .empty
+
+    /// 縦書きか。縦書きの本文は右から左へ進むので、左の矢印を「次を検索」、右の矢印を「前を検索」にする。
+    var isVerticalLayout: Bool = false {
+        didSet {
+            if isVerticalLayout != oldValue && isViewLoaded { configureArrowButtons() }
+        }
+    }
 
     // MARK: - Dependencies
 
@@ -1324,13 +1331,11 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
         insertPatternButton.setContentHuggingPriority(.required, for: .horizontal)
         findRow.addSubview(insertPatternButton)
 
-        // Previous Button
-        configureButton(previousButton, image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous")!, action: #selector(findPrevious(_:)), toolTip: "Find Previous (Shift+Enter)".localized)
-        findRow.addSubview(previousButton)
-
-        // Next Button
-        configureButton(nextButton, image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next")!, action: #selector(findNext(_:)), toolTip: "Find Next (Enter)".localized)
-        findRow.addSubview(nextButton)
+        // Previous / Next Buttons
+        for button in [leftArrowButton, rightArrowButton] {
+            findRow.addSubview(button)
+        }
+        configureArrowButtons()
 
         // Match Count Label
         matchCountLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1467,15 +1472,15 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
             insertPatternButton.centerYAnchor.constraint(equalTo: findRow.centerYAnchor),
             insertPatternButton.widthAnchor.constraint(equalToConstant: 20),
 
-            previousButton.leadingAnchor.constraint(equalTo: insertPatternButton.trailingAnchor, constant: 2),
-            previousButton.centerYAnchor.constraint(equalTo: findRow.centerYAnchor),
-            previousButton.widthAnchor.constraint(equalToConstant: 24),
+            leftArrowButton.leadingAnchor.constraint(equalTo: insertPatternButton.trailingAnchor, constant: 2),
+            leftArrowButton.centerYAnchor.constraint(equalTo: findRow.centerYAnchor),
+            leftArrowButton.widthAnchor.constraint(equalToConstant: 24),
 
-            nextButton.leadingAnchor.constraint(equalTo: previousButton.trailingAnchor, constant: 2),
-            nextButton.centerYAnchor.constraint(equalTo: findRow.centerYAnchor),
-            nextButton.widthAnchor.constraint(equalToConstant: 24),
+            rightArrowButton.leadingAnchor.constraint(equalTo: leftArrowButton.trailingAnchor, constant: 2),
+            rightArrowButton.centerYAnchor.constraint(equalTo: findRow.centerYAnchor),
+            rightArrowButton.widthAnchor.constraint(equalToConstant: 24),
 
-            matchCountLabel.leadingAnchor.constraint(equalTo: nextButton.trailingAnchor, constant: 6),
+            matchCountLabel.leadingAnchor.constraint(equalTo: rightArrowButton.trailingAnchor, constant: 6),
             matchCountLabel.centerYAnchor.constraint(equalTo: findRow.centerYAnchor),
             matchCountLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
 
@@ -1704,6 +1709,16 @@ class FindBarViewController: NSViewController, NSSearchFieldDelegate, NSTextFiel
     }
 
     // MARK: - Private: Button Configuration
+
+    /// 前・次の矢印のボタンを、本文の進む向きに合わせる。
+    private func configureArrowButtons() {
+        let previousButton = isVerticalLayout ? rightArrowButton : leftArrowButton
+        let nextButton = isVerticalLayout ? leftArrowButton : rightArrowButton
+        let leftImage = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: isVerticalLayout ? "Next" : "Previous")!
+        let rightImage = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: isVerticalLayout ? "Previous" : "Next")!
+        configureButton(previousButton, image: isVerticalLayout ? rightImage : leftImage, action: #selector(findPrevious(_:)), toolTip: "Find Previous (Shift+Enter)".localized)
+        configureButton(nextButton, image: isVerticalLayout ? leftImage : rightImage, action: #selector(findNext(_:)), toolTip: "Find Next (Enter)".localized)
+    }
 
     private func configureButton(_ button: NSButton, image: NSImage? = nil, title: String? = nil, action: Selector, toolTip: String?) {
         button.translatesAutoresizingMaskIntoConstraints = false
