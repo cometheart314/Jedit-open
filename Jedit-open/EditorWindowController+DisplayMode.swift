@@ -504,17 +504,14 @@ extension EditorWindowController {
         var lastUsefulIndex: Int = -1
         var tailContainerIndex: Int = -1
 
-        for index in 0..<textContainers.count {
-            let container = textContainers[index]
-            guard validContainers.contains(container) else { continue }
-            let glyphRange = layoutManager.glyphRange(for: container)
-            guard glyphRange.length > 0 else { continue }
-
-            let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        let validIndexes = textContainers.indices.filter { validContainers.contains(textContainers[$0]) }
+        let charRanges = layoutManager.characterRanges(of: validIndexes.map { textContainers[$0] })
+        for (index, charRange) in zip(validIndexes, charRanges) {
+            guard charRange.length > 0 else { continue }
 
             // 不正データ (古いレイアウト残骸) はスキップ
             if NSMaxRange(charRange) > textLength { continue }
-            if glyphRange.location >= totalGlyphs { continue }
+            if charRange.location >= textLength || totalGlyphs == 0 { continue }
 
             lastUsefulIndex = index
             // 書類末尾 (最終文字位置) を含むなら、ここが「末尾コンテナ」
@@ -596,13 +593,9 @@ extension EditorWindowController {
         // 全コンテナの文字範囲を確認
         var totalLayoutedChars = 0
         var emptyContainerCount = 0
-        for container in currentContainers {
-            // コンテナがレイアウトマネージャに存在するか確認
-            guard validContainers.contains(container) else { continue }
-
-            let glyphRange = layoutManager.glyphRange(for: container)
-            if glyphRange.length > 0 {
-                let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        // レイアウトマネージャに存在するコンテナだけを確認
+        for charRange in layoutManager.characterRanges(of: currentContainers.filter { validContainers.contains($0) }) {
+            if charRange.length > 0 {
                 totalLayoutedChars += charRange.length
             } else {
                 emptyContainerCount += 1

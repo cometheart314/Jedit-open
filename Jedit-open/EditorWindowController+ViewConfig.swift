@@ -1211,6 +1211,9 @@ extension EditorWindowController {
     // MARK: - Layout Orientation Actions
 
     @IBAction func toggleLayoutOrientation(_ sender: Any?) {
+        // 長い書類を組んでいる間は受け付けない (メニュー以外から呼ばれたとき)
+        guard !isLayingOutLongText else { return }
+
         // 現在の選択範囲を保存
         let savedRange = getCurrentSelectedRange()
 
@@ -1232,7 +1235,9 @@ extension EditorWindowController {
         // ページモードの場合はTextViewを再構築（setLayoutOrientationは大量テキストでフリーズするため）
         if displayMode == .page {
             guard let textDocument = self.textDocument else { return }
+            isRebuildingForOrientation = true
             setupTextViews(with: textDocument.textStorage)
+            isRebuildingForOrientation = false
             // ルーラー表示状態を引き継ぐ
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.updateRulerVisibility()
@@ -1247,6 +1252,13 @@ extension EditorWindowController {
             }
             return
         }
+
+        // 長い書類を縦書きにするときは、変え終わるまで組ませず、最後に少しずつ組む
+        if laysOutLongVerticalText {
+            suspendLongVerticalLayout()
+            prepareLongLayout(changingOrientation: true)
+        }
+        defer { startLongLayout() }
 
         // Continuous modeのテキストビュー
         if let scrollView = scrollView1,

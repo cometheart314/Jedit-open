@@ -446,23 +446,30 @@ class LineNumberView: NSView {
 
         case .row:
             DispatchQueue.main.async { [weak self] in
-                guard let self = self,
-                      let textView = self.textView,
-                      let layoutManager = textView.layoutManager,
-                      let textContainer = textView.textContainer else {
-                    return
-                }
-
-                var maxLineNumber = 0
-                let glyphRange = layoutManager.glyphRange(for: textContainer)
-                var tracker = VisualRowTracker()
-                layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { rect, _, _, _, _ in
-                    if tracker.startsNewRow(rect) { maxLineNumber += 1 }
-                }
-
-                self.applySize(for: maxLineNumber)
+                self?.updateSizeForRows()
             }
         }
+    }
+
+    /// 表示行の番号を出しているとき、行を数えてサイズを決める。全文を組む。
+    func updateSizeForRows() {
+        // 長い書類を少しずつ組んでいる間は数えられない。組み終わるときにもう一度呼ばれる
+        guard lineNumberMode == .row,
+              let textView = textView,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer,
+              (textContainer as? EditorTextContainer)?.pause == nil else {
+            return
+        }
+
+        var maxLineNumber = 0
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        var tracker = VisualRowTracker()
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { rect, _, _, _, _ in
+            if tracker.startsNewRow(rect) { maxLineNumber += 1 }
+        }
+
+        applySize(for: maxLineNumber)
     }
 
     private func applySize(for maxLineNumber: Int) {

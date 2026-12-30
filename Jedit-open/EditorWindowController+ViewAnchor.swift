@@ -220,6 +220,14 @@ extension EditorWindowController {
         guard generation == viewAnchorGeneration,
               let storage = textDocument?.textStorage else { return }
 
+        // 長い書類を少しずつ組んでいる間は、行の位置が決まるのを待つ
+        if isLayingOutLongText {
+            whenLongLayoutCompletes { [weak self] in
+                self?.applyViewAnchors(anchors, state: state, generation: generation, repeats: repeats, attempt: attempt)
+            }
+            return
+        }
+
         var needsAnotherPass = false
         for pane in 0...1 {
             guard let anchor = anchors[pane],

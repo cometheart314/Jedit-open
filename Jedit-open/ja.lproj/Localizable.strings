@@ -343,6 +343,10 @@
 "Make Rich Text" = "リッチテキストにする";
 "Make Vertical Layout" = "縦書きにする";
 "Make Horizontal Layout" = "横書きにする";
+"Loading…" = "読み込み中…";
+"Updating Layout…" = "レイアウト中…";
+"Changing to Vertical…" = "縦書きに変更中…";
+"Changing to Horizontal…" = "横書きに変更中…";
 "Prevent Editing" = "編集を禁止";
 "Allow Editing" = "編集を許可";
 

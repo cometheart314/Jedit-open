@@ -111,13 +111,13 @@ class LineNumberDrawer {
 
                 if rangeEnd > rangeStart {
                     let searchRange = NSRange(location: rangeStart, length: rangeEnd - rangeStart)
-                    if let stringRange = Range(searchRange, in: textStorage.string) {
-                        var paragraphCount = 0
-                        textStorage.string.enumerateSubstrings(in: stringRange, options: .byParagraphs) { _, _, _, _ in
-                            paragraphCount += 1
-                        }
-                        startingNumber = paragraphCount + 1
+                    // textStorage.string は使うたびに全文を Swift の String に写すので、長い書類では
+                    // 描画のたびに画面が止まる。NSString のまま数える。
+                    var paragraphCount = 0
+                    textStorage.mutableString.enumerateSubstrings(in: searchRange, options: [.byParagraphs, .substringNotRequired]) { _, _, _, _ in
+                        paragraphCount += 1
                     }
+                    startingNumber = paragraphCount + 1
                 }
             }
 
@@ -169,7 +169,7 @@ class LineNumberDrawer {
         // 前のパラグラフと同じパラグラフから始まっているかチェック
         if charRange.location > 0 {
             let prevCharIndex = charRange.location - 1
-            let prevChar = (textStorage.string as NSString).character(at: prevCharIndex)
+            let prevChar = textStorage.mutableString.character(at: prevCharIndex)
             if prevChar != 0x0A && prevChar != 0x0D {  // 改行でない場合、前のパラグラフの続き
                 currentParagraphNumber -= 1
             }
@@ -180,41 +180,38 @@ class LineNumberDrawer {
         var tracker = VisualRowTracker()
         let searchRange = NSRange(location: charRange.location, length: charRange.length)
 
-        if let stringRange = Range(searchRange, in: textStorage.string) {
-            textStorage.string.enumerateSubstrings(in: stringRange, options: .byParagraphs) { (_, _, enclosingRange, _) in
-                // enclosingRangeを使用（改行文字を含む）。substringRangeは空行の場合に
-                // 長さ0になり、グリフが見つからずに行番号が描画されない問題を防ぐ。
-                let nsRange = NSRange(enclosingRange, in: textStorage.string)
-                let paragraphGlyphRange = layoutManager.glyphRange(forCharacterRange: nsRange, actualCharacterRange: nil)
+        textStorage.mutableString.enumerateSubstrings(in: searchRange, options: [.byParagraphs, .substringNotRequired]) { (_, _, enclosingRange, _) in
+            // enclosingRangeを使用（改行文字を含む）。substringRangeは空行の場合に
+            // 長さ0になり、グリフが見つからずに行番号が描画されない問題を防ぐ。
+            let paragraphGlyphRange = layoutManager.glyphRange(forCharacterRange: enclosingRange, actualCharacterRange: nil)
 
-                // 最初の行フラグメントの位置を取得。下端を覚えるため、段落の行フラグメントはすべて見る。
-                var firstLineRect = NSRect.zero
-                var startsNewRow = false
-                layoutManager.enumerateLineFragments(forGlyphRange: paragraphGlyphRange) { rect, _, _, _, _ in
-                    let isNew = tracker.startsNewRow(rect)
-                    if firstLineRect.isEmpty {
-                        firstLineRect = rect
-                        startsNewRow = isNew
-                    }
+            // 最初の行フラグメントの位置を取得。下端を覚えるため、段落の行フラグメントはすべて見る。
+            var firstLineRect = NSRect.zero
+            var startsNewRow = false
+            layoutManager.enumerateLineFragments(forGlyphRange: paragraphGlyphRange) { rect, _, _, _, _ in
+                let isNew = tracker.startsNewRow(rect)
+                if firstLineRect.isEmpty {
+                    firstLineRect = rect
+                    startsNewRow = isNew
                 }
-
-                if !firstLineRect.isEmpty && startsNewRow && !drawnParagraphs.contains(currentParagraphNumber) {
-                    if isVerticalLayout {
-                        drawVerticalNumber(currentParagraphNumber, rect: firstLineRect, pageRect: pageRect,
-                                          docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin,
-                                          textContainerPadding: textContainerPadding)
-                    } else {
-                        let numberString = "\(currentParagraphNumber)" as NSString
-                        let size = numberString.size(withAttributes: attributes)
-                        let xPosition = docRect.minX - lineNumberRightMargin - size.width
-                        let yPosition = docRect.minY - textContainerPadding + firstLineRect.minY
-                        numberString.draw(at: NSPoint(x: xPosition, y: yPosition), withAttributes: attributes)
-                    }
-                    drawnParagraphs.insert(currentParagraphNumber)
-                }
-
-                currentParagraphNumber += 1
             }
+
+            if !firstLineRect.isEmpty && startsNewRow && !drawnParagraphs.contains(currentParagraphNumber) {
+                if isVerticalLayout {
+                    drawVerticalNumber(currentParagraphNumber, rect: firstLineRect, pageRect: pageRect,
+                                      docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin,
+                                      textContainerPadding: textContainerPadding)
+                } else {
+                    let numberString = "\(currentParagraphNumber)" as NSString
+                    let size = numberString.size(withAttributes: attributes)
+                    let xPosition = docRect.minX - lineNumberRightMargin - size.width
+                    let yPosition = docRect.minY - textContainerPadding + firstLineRect.minY
+                    numberString.draw(at: NSPoint(x: xPosition, y: yPosition), withAttributes: attributes)
+                }
+                drawnParagraphs.insert(currentParagraphNumber)
+            }
+
+            currentParagraphNumber += 1
         }
     }
 

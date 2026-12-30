@@ -42,6 +42,8 @@ extension EditorWindowController {
     /// 統計情報を計算して Document に設定
     internal func calculateStatistics() {
         guard let document = textDocument else { return }
+        // 長い書類を少しずつ組んでいる間は行数が決まらない。組み終わると、もう一度予約される
+        guard !isLayingOutLongText else { return }
 
         // 最初のテキストビューを取得（Split時も常に最初のView）
         let primaryTextView: NSTextView?

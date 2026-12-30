@@ -833,7 +833,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                     return
                 }
 
-                textView.scrollRangeToVisible(target)
+                self.whenLongLayoutCompletes { [weak textView] in textView?.scrollRangeToVisible(target) }
             }
             return
         }
@@ -914,13 +914,26 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
               let layoutManager = textView.layoutManager,
               let textStorage = textView.textStorage else { return }
 
+        // 少しずつ組んでいる間は、組み終わってから適用する
+        if isLayingOutLongText {
+            whenLongLayoutCompletes { [weak self, weak scrollView] in
+                guard let self, let scrollView else { return }
+                self.applyVerticalScrollPositionWhenLayoutCompletes(position, in: scrollView)
+            }
+            return
+        }
+
         let laidOut = layoutManager.firstUnlaidCharacterIndex()
         let isComplete = laidOut >= textStorage.length
         // 0.1 秒 × 100 = 10 秒で打ち切る
         guard !isComplete, attempt < 100 else {
             updateTextViewSize(for: scrollView)
-            scrollView.contentView.scroll(to: position)
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            // 保存したあとで本文が短くなったり文字の大きさや行の長さが変わったりしていると、本文の外を
+            // 見せて真っ白になるので、本文の範囲に収める。
+            let clipView = scrollView.contentView
+            let visible = clipView.constrainBoundsRect(NSRect(origin: position, size: clipView.bounds.size))
+            clipView.scroll(to: visible.origin)
+            scrollView.reflectScrolledClipView(clipView)
             return
         }
 
@@ -960,6 +973,12 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self else { return }
             guard let textStorage = self.textDocument?.textStorage else { return }
+
+            // 長い書類を少しずつ組んでいる間は、行の位置が決まるのを待つ
+            if self.isLayingOutLongText {
+                self.whenLongLayoutCompletes { [weak self] in self?.restoreSelectionAndScrollToVisible(range, delay: 0) }
+                return
+            }
 
             // テキストの長さを超えないように調整
             let textLength = textStorage.length
@@ -1501,6 +1520,12 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         )
         contentViewObservers.removeAll()
 
+        // 長い書類は少しずつ組む (EditorWindowController+LongLayout.swift)。横書きの連続表示は見えるところだけを組むので要らない
+        let laysOutGradually = isLongText && (displayMode == .page || isVerticalLayout)
+        if laysOutGradually || isLayingOutLongText {
+            prepareLongLayout(changingOrientation: isRebuildingForOrientation)
+        }
+
         // 既存のLayoutManagerを削除
         if textStorage.layoutManagers.count > 0 {
             for lm in textStorage.layoutManagers {
@@ -1597,6 +1622,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // テキスト編集設定を適用
         applyTextEditingPreferences()
 
+        // 設定が済んだので組み始める (ページ表示は setupPageMode で始める)
+        if displayMode == .continuous { startLongLayout() }
     }
 
     private func setupContinuousMode(with textStorage: NSTextStorage) {
@@ -1639,7 +1666,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 let containerWidth = availableWidth - (containerInset.width * 2)
                 textContainerSize = NSSize(width: containerWidth > 0 ? containerWidth : availableWidth, height: CGFloat.greatestFiniteMagnitude)
             }
-            let textContainer = NSTextContainer(containerSize: textContainerSize)
+            let textContainer = EditorTextContainer(containerSize: textContainerSize)
+            // 長い書類では、設定が済むまで組ませない (setupTextViews の最後で始める)
+            if laysOutLongVerticalText { textContainer.pause = LayoutPause() }
             textContainer.widthTracksTextView = false
             textContainer.heightTracksTextView = false
             textContainer.lineFragmentPadding = 5.0
@@ -1768,7 +1797,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 let containerWidth = availableWidth - (containerInset.width * 2)
                 textContainerSize = NSSize(width: containerWidth > 0 ? containerWidth : availableWidth, height: CGFloat.greatestFiniteMagnitude)
             }
-            let textContainer = NSTextContainer(containerSize: textContainerSize)
+            let textContainer = EditorTextContainer(containerSize: textContainerSize)
+            // 長い書類では、設定が済むまで組ませない (setupTextViews の最後で始める)
+            if laysOutLongVerticalText { textContainer.pause = LayoutPause() }
             textContainer.widthTracksTextView = false
             textContainer.heightTracksTextView = false
             textContainer.lineFragmentPadding = 5.0
@@ -2394,7 +2425,9 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
         // 推定ページ数を計算（1ページあたりの文字数を概算）
         let charsPerPage = 1000
-        let estimatedPages = max(1, (textStorage.length + charsPerPage - 1) / charsPerPage)
+        var estimatedPages = max(1, (textStorage.length + charsPerPage - 1) / charsPerPage)
+        // 長い書類では何百ページにもなり、作るだけで 1 秒以上かかるので、組みながら要る分だけ作る
+        if isLayingOutLongText { estimatedPages = min(estimatedPages, 8) }
 
         // 必要な数のLayoutManagerを作成（不可視文字表示対応）
         // editorFactory 経由で Pro ビルドでは RubyLayoutManager を返す。
@@ -2534,8 +2567,19 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         self.window?.displayIfNeeded()
 
         // UIを更新してから、レイアウトを開始（遅延実行）
+        let longLayout = self.longLayout
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             guard let self = self else { return }
+
+            // 長い書類は、ページを足しながら少しずつ組む
+            if let longLayout {
+                guard longLayout === self.longLayout else { return }
+                for layoutManager in [self.layoutManager1, self.layoutManager2].compactMap({ $0 }) {
+                    textStorage.addLayoutManager(layoutManager)
+                }
+                self.startLongLayout(after: 0)
+                return
+            }
 
             // layoutManager1にTextStorageを追加
             if let layoutManager = self.layoutManager1 {
@@ -2620,7 +2664,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     }
 
     /// 縦書き時に1ページ目（右端）にスクロール
-    private func scrollToFirstPageForVerticalLayout() {
+    func scrollToFirstPageForVerticalLayout() {
         // 初期オープンでスクロール位置を復元する場合は、先頭ページへの自動スクロールで
         // 復元位置を上書きしないよう1回だけスキップする。復元は全ページ確定後の
         // レイアウトデリゲート（applyPendingScrollPosition）が行う。
@@ -2642,6 +2686,20 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
     /// 指定された数のページを一度に作成
     func createAllPages(count: Int, for layoutManager: NSLayoutManager, in scrollView: NSScrollView, target: ScrollViewTarget) {
+        switch target {
+        case .scrollView1:
+            textContainers1.removeAll()
+            textViews1.removeAll()
+        case .scrollView2:
+            textContainers2.removeAll()
+            textViews2.removeAll()
+        }
+        createPages(count: count, for: layoutManager, in: scrollView, target: target)
+    }
+
+    /// いまあるページの後ろに、指定された数のページを作る
+    func createPages(count: Int, for layoutManager: NSLayoutManager, in scrollView: NSScrollView, target: ScrollViewTarget) {
+        let firstPage = target == .scrollView1 ? textContainers1.count : textContainers2.count
         var textContainers: [NSTextContainer] = []
         var textViews: [NSTextView] = []
         let pagesView: MultiplePageView?
@@ -2656,7 +2714,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         guard let pagesView = pagesView else { return }
 
         // 縦書き時の右から左配置のために、先にページ数を設定
-        pagesView.setNumberOfPages(count)
+        pagesView.setNumberOfPages(firstPage + count)
 
         let textContainerSize = pagesView.documentSizeInPage
 
@@ -2666,62 +2724,74 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         }
 
         // すべてのページを一度に作成
-        for pageIndex in 0..<count {
+        for pageIndex in firstPage..<(firstPage + count) {
             // TextContainerを作成
             let textContainer = NSTextContainer(containerSize: textContainerSize)
             textContainer.widthTracksTextView = false
             textContainer.heightTracksTextView = false
 
-            // LayoutManagerにTextContainerを追加
-            layoutManager.addTextContainer(textContainer)
-
             // TextViewを作成（画像クリック対応）
             let documentRect = pagesView.documentRect(forPageNumber: pageIndex)
             let textView = JeditTextView(frame: documentRect, textContainer: textContainer)
-            textView.isEditable = !(textDocument?.presetData?.view.preventEditing ?? false)
-            textView.isSelectable = true
-            textView.allowsUndo = true
             textView.isHorizontallyResizable = false
             textView.isVerticallyResizable = false
             textView.autoresizingMask = []
             textView.textContainerInset = NSSize(width: 0, height: 0)
-            // リッチテキスト書類の場合はisRichTextとimportsGraphicsを設定
-            let isPlainTextPage = textDocument?.documentType == .plain
-            textView.isRichText = !isPlainTextPage
-            textView.importsGraphics = !isPlainTextPage
-            // 書類の色設定（背景色・キャレット・選択色）を反映
-            applyDocumentColors(toNewPageTextView: textView)
             textView.minSize = NSSize(width: 0, height: 0)
             textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            // setLayoutOrientation 前に true にすると、AppKit が横書きコンテキストで
-            // インスペクターバーをインストールしてしまい、後で usesInspectorBar = false
-            // にしても外せなくなる (縦書き書類を開いた時にバーをオフにできない現象の原因)。
-            // ここでは false に保ち、setup 完了後の updateInspectorBarVisibility() で
-            // isInspectorBarVisible を反映する。
-            textView.usesInspectorBar = false
-            textView.usesRuler = true
-            textView.usesFindBar = false
-            textView.isIncrementalSearchingEnabled = true
             // 縦書き/横書きレイアウトを適用
             textView.setLayoutOrientation(isVerticalLayout ? .vertical : .horizontal)
             // ImageResizeControllerを設定
             textView.imageResizeController = imageResizeController
             // ページ設定のスケールを反映（frame は物理サイズ、bounds は論理サイズ）
             applyPrintScale(to: textView, pagesView: pagesView)
+            pagesView.addSubview(textView)
+
+            // LayoutManagerにTextContainerを追加。追加したあとにテキストビューの設定を変えたり
+            // pagesView に載せたりすると、そのたびに描き直す範囲を全ページから探すので、何百ページもある
+            // 書類ではページを作るだけで何秒もかかる。用意が済んでから追加する。
+            layoutManager.addTextContainer(textContainer)
+            // 2 ページ目からは、追加したときにテキストビューの枠が整数に丸められるので、元に戻す
+            if textView.frame != documentRect {
+                textView.frame = documentRect
+                applyPrintScale(to: textView, pagesView: pagesView)
+            }
+
+            // 次の設定は、同じ layoutManager のテキストビューがすべて共有する (あとのページは追加したときに
+            // 引き継ぐ)。設定するたびに全ページへ配られるので、1 ページ目にだけ行う。
+            if pageIndex == 0 {
+                textView.isEditable = !(textDocument?.presetData?.view.preventEditing ?? false)
+                textView.isSelectable = true
+                textView.allowsUndo = true
+                // リッチテキスト書類の場合はisRichTextとimportsGraphicsを設定
+                let isPlainTextPage = textDocument?.documentType == .plain
+                textView.isRichText = !isPlainTextPage
+                textView.importsGraphics = !isPlainTextPage
+                // 書類の色設定（背景色・キャレット・選択色）を反映
+                applyDocumentColors(toNewPageTextView: textView)
+                // usesInspectorBar を向きの設定より前に true にすると、AppKit が横書きコンテキストで
+                // インスペクターバーをインストールしてしまい、後で usesInspectorBar = false
+                // にしても外せなくなる (縦書き書類を開いた時にバーをオフにできない現象の原因)。
+                // ここでは false に保ち、setup 完了後の updateInspectorBarVisibility() で
+                // isInspectorBarVisible を反映する。
+                textView.usesInspectorBar = false
+                textView.usesRuler = true
+                textView.usesFindBar = false
+                textView.isIncrementalSearchingEnabled = true
+            }
 
             textContainers.append(textContainer)
             textViews.append(textView)
-            pagesView.addSubview(textView)
         }
 
         // 配列をプロパティに保存
         switch target {
         case .scrollView1:
-            textContainers1 = textContainers
-            textViews1 = textViews
+            textContainers1 += textContainers
+            textViews1 += textViews
         case .scrollView2:
-            textContainers2 = textContainers
-            textViews2 = textViews
+            textContainers2 += textContainers
+            textViews2 += textViews
         }
 
         // 各テキストビューの選択範囲変更を監視 (selector ベース、main queue への
@@ -2859,10 +2929,13 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     }
 
     func refreshVerticalLayoutIfNeeded() {
-        guard isVerticalLayout else { return }
+        // 少しずつ組んでいる間は、このあと全文を組み終わるので要らない
+        guard isVerticalLayout, !isLayingOutLongText else { return }
         let scrollViews = [scrollView1, scrollView2].compactMap { $0 }
         for scrollView in scrollViews where !scrollView.isHidden {
             updateTextViewSize(for: scrollView)
+            // 行の長さが変わったときは、少しずつ組み始めている
+            if isLayingOutLongText { return }
             guard let textView = scrollView.documentView as? NSTextView,
                   let layoutManager = textView.layoutManager,
                   let textContainer = textView.textContainer else { continue }
@@ -2978,7 +3051,16 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                 lineHeight = getFixedWrapWidthInPoints()
             }
 
-            if lineHeight > 0 {
+            // 行の長さを入れ直すと、同じ長さでも全文が組み直しになるので、変わったときだけ入れる
+            if lineHeight > 0, textContainer.containerSize.width != lineHeight {
+                // 長い書類では、ここで止めておいて少しずつ組む (分割やウインドウの大きさの変更でも)
+                if laysOutLongVerticalText, let container = textContainer as? EditorTextContainer, container.pause == nil {
+                    container.pause = LayoutPause()
+                    if !isLayingOutLongText {
+                        prepareLongLayout()
+                        startLongLayout()
+                    }
+                }
                 textContainer.containerSize = NSSize(width: lineHeight, height: CGFloat.greatestFiniteMagnitude)
             }
 
@@ -3090,6 +3172,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     // MARK: - Menu Validation
 
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // 長い書類を組んでいる間は、表示や本文を変える操作を受け付けない
+        if isLayingOutLongText { return false }
         if menuItem.action == #selector(toggleToolbarVisibility(_:)) {
             menuItem.title = isToolbarVisible ? "Hide Toolbar".localized : "Show Toolbar".localized
         }
@@ -3302,6 +3386,11 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // スキップされないよう、defer で確実に走らせる。
         defer { teardownTextViewsBeforeClose() }
 
+        // 長い書類を組んでいる途中なら、やめて閉じる。スクロール位置はまだ決まっていないので記録しない
+        let closesWhileLayingOut = isLayingOutLongText
+        let changesOrientation = longLayout?.isChangingOrientation == true
+        cancelLongLayout()
+
         // ウィンドウが閉じる前にプリセットデータを保存
         guard let document = textDocument,
               let url = document.fileURL,
@@ -3338,7 +3427,14 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // かつては連続モードの保存側でも glyphRange(for:) を呼んで復元側と座標系を合わせて
         // いたが、大きなファイルで閉じる際に数秒ハングする副作用があり、カーソル位置復元へ
         // 統一したことで不要になったため削除した。
-        if let scrollView = scrollView1 {
+        if closesWhileLayingOut {
+            // 開いている途中なら前回の位置をそのまま残す。縦横を切り替えている途中なら前の向きの位置なので消し、
+            // 次は選択範囲を見せる。
+            if changesOrientation {
+                document.presetData?.view.scrollPositionX = nil
+                document.presetData?.view.scrollPositionY = nil
+            }
+        } else if let scrollView = scrollView1 {
             let scrollPosition = scrollView.contentView.bounds.origin
             document.presetData?.view.scrollPositionX = scrollPosition.x
             document.presetData?.view.scrollPositionY = scrollPosition.y
@@ -3441,6 +3537,12 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
     var isAddingPage: Bool = false
     // レイアウト方向切り替え中フラグ（ページ追加を抑制）
     var isChangingLayoutOrientation: Bool = false
+    // 長い書類を少しずつ組んでいる途中の状態 (EditorWindowController+LongLayout.swift)
+    var longLayout: LongLayout?
+    // それが終わったら行うこと
+    var longLayoutCompletions: [() -> Void] = []
+    // 縦書き・横書きの切り替えのために setupTextViews を呼んでいる間 true (進み具合の文言に使う)
+    var isRebuildingForOrientation = false
     // 遅延削除中フラグ
     private var isDelayedRemoveScheduled: Bool = false
     // 以下 4 つはペイン (layoutManager) ごとに持つ。スプリット時は 2 つの layoutManager が
@@ -3471,6 +3573,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
 
         // レイアウト方向切り替え中はスキップ
         guard !isChangingLayoutOrientation else { return }
+        // 長い書類を少しずつ組んでいる間は、ページの追加も含めて layOutPages が行う
+        guard !isLayingOutLongText else { return }
 
         // どのscrollViewに対応するlayoutManagerかを判定
         var target: ScrollViewTarget?
@@ -3508,12 +3612,8 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
                     if totalCharacters > 0 {
                         // 全コンテナでレイアウトされた最後の文字位置を取得
                         var lastLayoutedChar = 0
-                        for container in lmContainers {
-                            let glyphRange = layoutManager.glyphRange(for: container)
-                            if glyphRange.length > 0 {
-                                let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-                                lastLayoutedChar = max(lastLayoutedChar, NSMaxRange(charRange))
-                            }
+                        for charRange in layoutManager.characterRanges(of: lmContainers) where charRange.length > 0 {
+                            lastLayoutedChar = max(lastLayoutedChar, NSMaxRange(charRange))
                         }
 
                         // すべてのテキストがレイアウト済みならクールダウンを設定
@@ -3574,12 +3674,11 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             // すべてのテキストがレイアウト済みか確認
             let textLength = layoutManager.textStorage?.length ?? 0
             var totalLayoutedChars = 0
-            for container in layoutManager.textContainers {
-                let glyphRange = layoutManager.glyphRange(for: container)
-                if glyphRange.length > 0 {
-                    let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-                    totalLayoutedChars = max(totalLayoutedChars, NSMaxRange(charRange))
-                }
+            let allContainers = layoutManager.textContainers
+            let charRanges = Dictionary(uniqueKeysWithValues: zip(allContainers.map(ObjectIdentifier.init),
+                                                                  layoutManager.characterRanges(of: allContainers)))
+            for charRange in charRanges.values where charRange.length > 0 {
+                totalLayoutedChars = max(totalLayoutedChars, NSMaxRange(charRange))
             }
             // すべてレイアウト済みならクールダウンを設定
             if totalLayoutedChars >= textLength {
@@ -3606,14 +3705,11 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
             let currentTextViews = target == .scrollView1 ? textViews1 : textViews2
             // キャッシュ配列に layoutManager 未所属のコンテナが紛れていると
             // glyphRange(for:) が例外を投げるため、実在するものだけを対象にする
-            let lmContainerSet = Set(layoutManager.textContainers)
             for (i, container) in currentContainers.enumerated() {
-                guard lmContainerSet.contains(container) else {
+                guard let charRange = charRanges[ObjectIdentifier(container)] else {
                     newRanges.append(NSRange(location: NSNotFound, length: 0))
                     continue
                 }
-                let glyphRange = layoutManager.glyphRange(for: container)
-                let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
                 newRanges.append(charRange)
 
                 // 前回と異なる範囲を持つ container は再描画
