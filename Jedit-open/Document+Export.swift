@@ -169,6 +169,11 @@ extension Document {
 
         if let newDocument = newDoc as? Document {
             newDocument.isMarkdownDocument = self.isMarkdownDocument
+            if self.isMarkdownDocument {
+                newDocument.documentEncoding = self.documentEncoding
+                newDocument.lineEnding = self.lineEnding
+                newDocument.hasBOM = self.hasBOM
+            }
             // 複製は未保存の書類になるので、元の書類の種類 (拡張子から決まる UTI) を引き継ぐ。
             // これでカラーリングや Markdown のソース判定が元の書類と同じになる
             if let ext = self.effectivePathExtension,

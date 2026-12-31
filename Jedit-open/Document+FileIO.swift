@@ -673,32 +673,31 @@ extension Document {
     /// 変換されてしまう。その指定はリッチテキスト → プレーンテキスト変換のときだけ使う
     /// (plainTextConversionDefaults 参照。JeditΩ・テキストエディットと同じ仕様)。
     func dataForPlainText() throws -> Data {
-        // 1. エンコーディングを決定
-        let saveEncoding = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
-
-        // 2. 改行コードを決定
-        let saveLineEnding = lineEnding
-
-        // 3. BOM を付加するかどうかを決定
-        let shouldAddBOM = hasBOM
-
-        // 4. テキストを取得し、改行コードを変換
+        // テキストを取得し、改行コードを変換
         #if JEDIT_PRO
         // ルビ・傍点属性を青空文庫記法に展開してから保存する。
         // 順序: 傍点 → ルビ (ルビの《》が対象と傍点注記の間に正しく入る)
         let storageForSave = NSMutableAttributedString(attributedString: textStorage)
         AozoraBoutenParser.embedAnnotationsAsAozora(in: storageForSave)
         AozoraRubyParser.embedAnnotationsAsAozora(in: storageForSave)
-        var string = storageForSave.string
+        let string = storageForSave.string
         #else
-        var string = textStorage.string
+        let string = textStorage.string
         #endif
-        string = convertLineEndings(in: string, to: saveLineEnding)
+        return try encodedDataForSaving(convertLineEndings(in: string, to: lineEnding))
+    }
 
-        // 4.5. 保存時のエンコーディング変換（読み込み時の逆変換）
-        string = applyEncodingSaveConversions(string, encoding: saveEncoding)
+    /// 書類のエンコーディングと BOM で、ファイルに書くデータを作る (改行コードは変えない)。
+    /// 変換できない文字があれば、知らせてから UTF-8 で書く。
+    func encodedDataForSaving(_ text: String) throws -> Data {
+        // 1. エンコーディングと、BOM を付加するかどうかを決定
+        let saveEncoding = EncodingManager.isValidEncoding(documentEncoding) ? documentEncoding : .utf8
+        let shouldAddBOM = hasBOM
 
-        // 5. 指定エンコーディングでエンコード
+        // 2. 保存時のエンコーディング変換（読み込み時の逆変換）
+        let string = applyEncodingSaveConversions(text, encoding: saveEncoding)
+
+        // 3. 指定エンコーディングでエンコード
         var encodedData: Data?
         var usedEncoding = saveEncoding
         var needsFallback = false
@@ -735,14 +734,13 @@ extension Document {
             ])
         }
 
-        // 6. BOMを付加（必要な場合）
+        // 4. BOMを付加（必要な場合）
         if shouldAddBOM {
             data = addBOM(to: data, encoding: usedEncoding)
         }
 
         // 保存に使用したエンコーディングでDocumentのプロパティを更新
         self.documentEncoding = usedEncoding
-        self.lineEnding = saveLineEnding
         self.hasBOM = shouldAddBOM
 
         return data
@@ -1501,8 +1499,9 @@ extension Document {
             return source
         }
         // 元の Markdown テキストがあればそのまま使う（編集許可時にクリアされる）
-        // なければ NSAttributedString → Markdown 逆変換
-        return originalMarkdownText ?? MarkdownParser.markdownString(from: textStorage)
+        // なければ NSAttributedString → Markdown 逆変換 (改行は LF なので、書類の改行コードにする)
+        return originalMarkdownText
+            ?? convertLineEndings(in: MarkdownParser.markdownString(from: textStorage), to: lineEnding)
     }
 
     /// 整形するまでの間、本文に入れておく仮の内容

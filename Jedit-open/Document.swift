@@ -563,6 +563,13 @@ class Document: NSDocument {
             documentType = .rtf
             isMarkdownDocument = false
         case 7: // Markdown
+            // Markdown でない書類から変えるときは、UTF-8・LF・BOM なしにする。リッチテキストの書類には
+            // 新規書類の設定などの、ユーザーがこのファイルに選んだのではない値が入っていることがある
+            if !isMarkdownDocument && !isMarkdownSource {
+                documentEncoding = .utf8
+                lineEnding = .lf
+                hasBOM = false
+            }
             documentType = .rtf
             isMarkdownDocument = true
         default:
@@ -1206,7 +1213,8 @@ class Document: NSDocument {
                     // 標準 xattr は EncodingDetector の判定で最優先の確定材料になるため、
                     // これを書くことでラウンドトリップでエンコーディングが保持される。
                     // RTF/RTFD はエンコーディング情報を本体に持つため対象外。
-                    if self.documentType == .plain {
+                    // 整形した Markdown も、書類のエンコーディングで書くので同じ。
+                    if self.documentType == .plain || self.isMarkdownDocument {
                         EncodingDetector.shared.writeTextEncodingToExtendedAttribute(self.documentEncoding, to: xattrURL)
                     }
                 }
@@ -1332,11 +1340,9 @@ class Document: NSDocument {
             || saveOperation == .saveAsOperation
             || saveOperation == .autosaveInPlaceOperation
             || saveOperation == .autosaveElsewhereOperation {
-            let markdown = try MainActor.assumeIsolated { try self.markdownTextToSave(to: url) }
-            guard let markdownData = markdown.data(using: .utf8) else {
-                throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteInapplicableStringEncodingError, userInfo: [
-                    NSLocalizedDescriptionKey: "Could not encode Markdown text as UTF-8."
-                ])
+            // 開いたときのエンコーディング・BOM のまま書く
+            let markdownData = try MainActor.assumeIsolated {
+                try self.encodedDataForSaving(self.markdownTextToSave(to: url))
             }
             try markdownData.write(to: url, options: .atomic)
             return

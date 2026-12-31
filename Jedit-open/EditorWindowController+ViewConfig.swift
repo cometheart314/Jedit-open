@@ -918,7 +918,8 @@ extension EditorWindowController {
             document.documentType = .rtf
             document.isMarkdownDocument = true
             document.isImportedDocument = true
-            document.originalMarkdownText = markdownText
+            // 保存ではこのまま書くので、書類の改行コードにそろえておく (入力した改行は LF)
+            document.originalMarkdownText = document.convertLineEndings(in: markdownText, to: document.lineEnding)
             document.presetData?.format.richText = true
             document.presetData?.format.lineHeightMultiple = 1.8
 
@@ -955,17 +956,24 @@ extension EditorWindowController {
             // Rich → Plain
             document.documentType = .plain
 
-            // プレーンテキスト用のエンコーディング・改行コード・BOM を設定。
-            // 環境設定「エンコーディング」の保存時の指定が反映されるのはこの場面だけ
-            // (JeditΩ・テキストエディットと同じ仕様)。既定値は UTF-8 / LF / BOM なし。
-            let plainDefaults = Document.plainTextConversionDefaults()
-            document.documentEncoding = plainDefaults.encoding
-            document.lineEnding = plainDefaults.lineEnding
-            document.hasBOM = plainDefaults.hasBOM
+            if isMarkdownToPlain {
+                // 同じ .md ファイルのソースを編集するので、開いたときのエンコーディング・
+                // 改行コード・BOM のままにする。拡張子も Markdown のもの (共有するときに使う)
+                let ext = document.effectivePathExtension ?? ""
+                document.presetData?.format.fileExtension = Document.markdownExtensions.contains(ext) ? ext : "md"
+            } else {
+                // プレーンテキスト用のエンコーディング・改行コード・BOM を設定。
+                // 環境設定「エンコーディング」の保存時の指定が反映されるのはこの場面だけ
+                // (JeditΩ・テキストエディットと同じ仕様)。既定値は UTF-8 / LF / BOM なし。
+                let plainDefaults = Document.plainTextConversionDefaults()
+                document.documentEncoding = plainDefaults.encoding
+                document.lineEnding = plainDefaults.lineEnding
+                document.hasBOM = plainDefaults.hasBOM
+                document.presetData?.format.fileExtension = "txt"
+            }
 
             // presetDataを更新
             document.presetData?.format.richText = false
-            document.presetData?.format.fileExtension = "txt"
         } else if !isPlainToRichMarkdown {
             // Plain → Rich (非 Markdown)
             let type = newFileType ?? "public.rtf"
