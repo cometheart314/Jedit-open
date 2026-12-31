@@ -2728,7 +2728,7 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         // すべてのページを一度に作成
         for pageIndex in firstPage..<(firstPage + count) {
             // TextContainerを作成
-            let textContainer = NSTextContainer(containerSize: textContainerSize)
+            let textContainer = PageTextContainer(containerSize: textContainerSize)
             textContainer.widthTracksTextView = false
             textContainer.heightTracksTextView = false
 

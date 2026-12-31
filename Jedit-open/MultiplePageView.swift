@@ -427,3 +427,37 @@ class MultiplePageView: NSView {
         NSGraphicsContext.current?.restoreGraphicsState()
     }
 }
+
+/// ページ表示の 1 ページ分のコンテナ。
+///
+/// 下の余白 (行間やルビの余白) まで入らない行を、AppKit は次のページへ送る。ただし後ろにページがないと、
+/// 余白を省いた高さで同じ行をもう一度入れてみて、ページの下に詰める。印刷は詰めないので、最後の行だけが
+/// 画面では前のページ、印刷では次のページになる。そこで、入れ直しを断って印刷と同じ所で送る。
+/// 入りきらなかった行のページは、ふつうに本文があふれたときと同じように足される。
+final class PageTextContainer: NSTextContainer {
+
+    private var refused: (character: Int, minY: CGFloat, height: CGFloat)?
+
+    /// lineFragmentRect を置き換えると長方形ではないとみなされ、横書きの非連続レイアウトが効かなくなる。
+    override var isSimpleRectangularTextContainer: Bool { true }
+
+    override func lineFragmentRect(forProposedRect proposedRect: NSRect, at characterIndex: Int,
+                                   writingDirection baseWritingDirection: NSWritingDirection,
+                                   remaining remainingRect: UnsafeMutablePointer<NSRect>?) -> NSRect {
+        // 入れ直しは断ったすぐあとに来るので、1 回だけ見る。次に組むときは、また初めから試す。
+        if let last = refused {
+            refused = nil
+            if last.character == characterIndex, last.minY == proposedRect.minY, proposedRect.height < last.height {
+                return .zero
+            }
+        }
+        let rect = super.lineFragmentRect(forProposedRect: proposedRect, at: characterIndex,
+                                          writingDirection: baseWritingDirection, remaining: remainingRect)
+        // ページより高い行は、送っても入らないので詰めてよい。本文の終わりの空の行 (カーソルの行) は印刷にない。
+        if rect.isEmpty, proposedRect.minY > 0.01, let layoutManager,
+           characterIndex < layoutManager.textStorage?.length ?? 0, layoutManager.textContainers.last === self {
+            refused = (characterIndex, proposedRect.minY, proposedRect.height)
+        }
+        return rect
+    }
+}
