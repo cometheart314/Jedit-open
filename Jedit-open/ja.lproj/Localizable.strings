@@ -690,7 +690,7 @@
 
 /* 外の変更と未保存の変更がぶつかったとき */
 "The document “%@” was changed by another app or device." = "書類“%@”は、ほかのアプリケーションまたは端末で変更されました。";
-"You have changes that haven’t been saved. Choose which version to keep. The other version will be kept in the document’s version history." = "保存していない変更があります。残す内容を選んでください。選ばなかった内容は、書類のバージョンとして残ります。";
+"The new version doesn’t include the changes you made here. Choose which version to keep. The other version will be kept in the document’s version history." = "新しい内容には、ここで行った変更が入っていません。残す内容を選んでください。選ばなかった内容は、書類のバージョンとして残ります。";
 "Keep My Changes" = "自分の変更内容を残す";
 "Use the New Version" = "新しい内容にする";
 "Your changes couldn’t be kept as a version." = "自分の変更内容をバージョンに残せませんでした。";

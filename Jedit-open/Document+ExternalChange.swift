@@ -57,6 +57,10 @@ import os
 //   5. 上書き保存は AppKit の安全保存を使わない (Document.writeSafely) ので、外の変更を
 //      「このまま保存」で上書きしても、AppKit は外の変更をバージョンに残さない。
 //      上書きの直前に、ディスクの内容が最後に読み書きした内容と違えば自分で残す。
+//   6. 自動保存は入力の数秒後に済むので、未保存の入力があるかだけでは、保存したばかりの編集を
+//      守れない。iCloud で 2 つの端末が同時に編集すると、保存の約 10 秒後に、こちらの編集を
+//      知らない相手の内容が届き、黙って読み直していた (利用者の報告)。最近保存した編集が
+//      届いた内容に入っているかを確かめ (SavedEditHistory)、入っていなければ 4 と同じくたずねる。
 //
 // 診断ログ: subsystem `jp.co.artman21.Jedit`, category `externalChange`。
 //   /usr/bin/log show --last 30m --info --debug \
@@ -325,6 +329,16 @@ extension Document {
                 askWhichContentToKeep(changesArePreserved: state.preservedChanges && !isComposing)
                 return
             }
+            // 保存済みの編集が、届いた内容に入っていない。版の復元など、自分で行う読み直しではたずねない。
+            let savedEdits = savedEditsLock.withLock { $0 }
+            if state.expectsReload, savedEdits.hasRecentEdits {
+                if savedEdits.isMissingSavedEdits(at: url) {
+                    Self.externalChangeLog.info("saved edits are missing in the new content, asking")
+                    askWhichContentToKeep(changesArePreserved: false)
+                    return
+                }
+                preserveOwnContentBeforeReloading(of: url, ofType: typeName)
+            }
         }
 
         // 本当に内容が変わっていて読み直す場合でも、選択範囲とスクロール位置は保つ
@@ -359,7 +373,7 @@ extension Document {
     private func presentExternalChangeQuestion() {
         let alert = NSAlert()
         alert.messageText = String(format: "The document “%@” was changed by another app or device.".localized, displayName)
-        alert.informativeText = "You have changes that haven’t been saved. Choose which version to keep. The other version will be kept in the document’s version history.".localized
+        alert.informativeText = "The new version doesn’t include the changes you made here. Choose which version to keep. The other version will be kept in the document’s version history.".localized
         alert.addButton(withTitle: "Keep My Changes".localized)
         alert.addButton(withTitle: "Use the New Version".localized)
         runExternalChangeAlert(alert) { [weak self] response in
@@ -379,6 +393,9 @@ extension Document {
     private func keepOwnChanges() {
         externalChangeQuestion = nil
         guard let url = fileURL else { return }
+        resolveAnsweredConflicts(of: url)
+        // 残すと答えた内容は、次の保存から数え直す
+        savedEditsLock.withLock { $0.removeAll() }
         let recordedDate = fileModificationDate
         // 利用者はもう答えたので、NSDocument に同じことをたずねさせない
         fileModificationDate = Self.diskModificationDate(of: url)
@@ -435,6 +452,7 @@ extension Document {
             }
         }
         externalChangeQuestion = nil
+        resolveAnsweredConflicts(of: url)
         isPerformingInternalRevert = true
         defer { isPerformingInternalRevert = false }
         do {
@@ -452,6 +470,18 @@ extension Document {
         }
     }
 
+    /// 答えの出た 2 つの内容 (この Mac で最後に保存したものと、今のファイル) が、iCloud の競合のバージョンとしても
+    /// 残っていれば、解決済みにする。残しておくと、iPad などで同じことをもう一度たずねる。ほかの内容の競合には触れない。
+    private func resolveAnsweredConflicts(of url: URL) {
+        guard let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: url), !versions.isEmpty else { return }
+        let answered = [diskContentSnapshotLock.withLock { $0 }, Self.makeDiskContentSnapshot(of: url)].compactMap { $0 }
+        for version in versions where version.hasLocalContents {
+            guard let content = Self.makeDiskContentSnapshot(of: version.url),
+                  answered.contains(where: { $0.hasSameContent(as: content) }) else { continue }
+            version.isResolved = true
+        }
+    }
+
     // MARK: - バージョンに残す
 
     /// 自分の変更内容を、書類のファイルには書かずにバージョンに残す
@@ -462,6 +492,23 @@ extension Document {
         let copy = folder.appendingPathComponent(url.lastPathComponent)
         try write(to: copy, ofType: typeName, for: .autosaveElsewhereOperation, originalContentsURL: nil)
         try NSFileVersion.addOfItem(at: url, withContentsOf: copy)
+    }
+
+    /// たずねずに読み直す前に、最近保存した編集を含む今の内容をバージョンに残す (見分け方が外れたときの保険)。
+    /// 同じ内容のバージョンがあれば足さない。残せなくても、読み直しは続ける。
+    private func preserveOwnContentBeforeReloading(of url: URL, ofType typeName: String) {
+        // 同じ内容が残っているなら新しいほうにあるので、全部は読まない。
+        let newest = (NSFileVersion.otherVersionsOfItem(at: url) ?? [])
+            .sorted { ($0.modificationDate ?? .distantPast) > ($1.modificationDate ?? .distantPast) }.prefix(3)
+        if let own = diskContentSnapshotLock.withLock({ $0 }), newest.contains(where: { version in
+            version.hasLocalContents && Self.makeDiskContentSnapshot(of: version.url)?.hasSameContent(as: own) == true
+        }) { return }
+        do {
+            try preserveOwnChanges(of: url, ofType: typeName)
+            Self.externalChangeLog.info("own content preserved as a version before reloading")
+        } catch {
+            Self.externalChangeLog.error("own content could not be preserved before reloading: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// 上書きしようとしているディスクの内容が、最後に読み書きした内容と違えば、バージョンに残す。

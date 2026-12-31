@@ -482,6 +482,10 @@ class Document: NSDocument {
     /// 触るのでロックで守る。詳細は Document+ExternalChange.swift。
     nonisolated let diskContentSnapshotLock = OSAllocatedUnfairLock<DiskContentSnapshot?>(initialState: nil)
 
+    /// この Mac で最近保存した編集。届いた内容にそれが入っていなければ、保存済みでも、黙って読み直さずにたずねる。
+    /// 保存する側とファイルプレゼンタのスレッドからも触るのでロックで守る。Document+ExternalChange.swift。
+    nonisolated let savedEditsLock = OSAllocatedUnfairLock(initialState: SavedEditHistory())
+
     /// ほかの書き手が協調書き込み (NSFileCoordinator) をしている間と、そのあと NSDocument が
     /// 読み直すまでの状態。ファイルプレゼンタのキューからも触る。Document+ExternalChange.swift。
     nonisolated let coordinatedWriteLock = OSAllocatedUnfairLock(initialState: CoordinatedWriteState())
@@ -1437,6 +1441,7 @@ class Document: NSDocument {
             try preserveExternalChangeBeforeOverwriting(at: url)
             preserveOriginalBeforeFirstOverwrite(at: url)
         }
+        if isOverwrite { savedEditsLock.withLock { $0.willOverwrite(url) } }
         guard isOverwrite, !isPackage || usesRelatedItemAccess else {
             try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
             noteDocumentWritten(for: saveOperation)
@@ -1444,6 +1449,7 @@ class Document: NSDocument {
             // (autosaveElsewhere は自動保存先への書き込みなので対象外)
             if saveOperation != .autosaveElsewhereOperation {
                 recordDiskContentSnapshot(of: url, reason: "writeSafely(super)")
+                savedEditsLock.withLock { $0.didSave(url) }
             }
             return
         }
@@ -1461,6 +1467,7 @@ class Document: NSDocument {
         // 外部変更の照合材料として、いま書いた内容を記録する。協調書き込みの内側
         // (= 他のプレゼンタへ変更が通知される前) で記録するので取りこぼさない。
         recordDiskContentSnapshot(of: url, reason: "writeSafely(direct)")
+        savedEditsLock.withLock { $0.didSave(url) }
         noteDocumentWritten(for: saveOperation)
         // ここで .sb-* を掃除してはいけない。
         //
@@ -1751,6 +1758,7 @@ class Document: NSDocument {
                     try readMarkdownDocument(from: url)
                     recordDiskContentSnapshotInBackground(of: url, reason: "read")
                     hasUnpreservedOriginalLock.withLock { $0 = true }
+                    savedEditsLock.withLock { $0.removeAll() }
                     // Markdown 書類でも presetData (ツールバー項目識別子等) を
                     // xattr から復元する。readMarkdownDocument 内で設定した
                     // Markdown 用デフォルト (preventEditing, lineHeightMultiple)
@@ -1876,6 +1884,7 @@ class Document: NSDocument {
         if !url.lastPathComponent.hasPrefix("JeditShare-") {
             recordDiskContentSnapshotInBackground(of: url, reason: "read")
             hasUnpreservedOriginalLock.withLock { $0 = true }
+            savedEditsLock.withLock { $0.removeAll() }
         }
 
         // Share Extension からの一時ファイルは新規書類として扱う
