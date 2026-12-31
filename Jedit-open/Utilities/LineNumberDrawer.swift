@@ -57,8 +57,6 @@ class LineNumberDrawer {
         let lineNumberFont: NSFont
         let lineNumberColor: NSColor
         let lineNumberRightMargin: CGFloat
-        /// テキストコンテナのlineFragmentPaddingに対応するオフセット（印刷時は5.0）
-        var textContainerPadding: CGFloat = 0.0
     }
 
     // MARK: - Constants
@@ -98,15 +96,13 @@ class LineNumberDrawer {
             drawParagraphNumbers(forGlyphRange: page.glyphs, layoutManager: layoutManager,
                                  startingNumber: page.paragraphsBefore + 1, isVerticalLayout: info.isVerticalLayout,
                                  pageRect: pageRect, docRect: docRect, attributes: attributes,
-                                 lineNumberRightMargin: info.lineNumberRightMargin,
-                                 textContainerPadding: info.textContainerPadding)
+                                 lineNumberRightMargin: info.lineNumberRightMargin)
 
         case .row:
             drawRowNumbers(forGlyphRange: page.glyphs, layoutManager: layoutManager,
                           startingNumber: page.rowsBefore + 1, isVerticalLayout: info.isVerticalLayout,
                           pageRect: pageRect, docRect: docRect, attributes: attributes,
-                          lineNumberRightMargin: info.lineNumberRightMargin,
-                          textContainerPadding: info.textContainerPadding)
+                          lineNumberRightMargin: info.lineNumberRightMargin)
         }
     }
 
@@ -116,8 +112,7 @@ class LineNumberDrawer {
                                               startingNumber: Int, isVerticalLayout: Bool,
                                               pageRect: NSRect, docRect: NSRect,
                                               attributes: [NSAttributedString.Key: Any],
-                                              lineNumberRightMargin: CGFloat,
-                                              textContainerPadding: CGFloat) {
+                                              lineNumberRightMargin: CGFloat) {
         guard let textStorage = layoutManager.textStorage else { return }
 
         let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
@@ -150,13 +145,12 @@ class LineNumberDrawer {
             if !firstLineRect.isEmpty && startsNewRow && !drawnParagraphs.contains(currentParagraphNumber) {
                 if isVerticalLayout {
                     drawVerticalNumber(currentParagraphNumber, rect: firstLineRect, pageRect: pageRect,
-                                      docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin,
-                                      textContainerPadding: textContainerPadding)
+                                      docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin)
                 } else {
                     let numberString = "\(currentParagraphNumber)" as NSString
                     let size = numberString.size(withAttributes: attributes)
                     let xPosition = docRect.minX - lineNumberRightMargin - size.width
-                    let yPosition = docRect.minY - textContainerPadding + firstLineRect.minY
+                    let yPosition = docRect.minY + firstLineRect.minY
                     numberString.draw(at: NSPoint(x: xPosition, y: yPosition), withAttributes: attributes)
                 }
                 drawnParagraphs.insert(currentParagraphNumber)
@@ -170,8 +164,7 @@ class LineNumberDrawer {
                                         startingNumber: Int, isVerticalLayout: Bool,
                                         pageRect: NSRect, docRect: NSRect,
                                         attributes: [NSAttributedString.Key: Any],
-                                        lineNumberRightMargin: CGFloat,
-                                        textContainerPadding: CGFloat) {
+                                        lineNumberRightMargin: CGFloat) {
         var rowNumber = startingNumber
         var tracker = VisualRowTracker()
 
@@ -180,13 +173,12 @@ class LineNumberDrawer {
             guard tracker.startsNewRow(rect) else { return }
             if isVerticalLayout {
                 drawVerticalNumber(rowNumber, rect: rect, pageRect: pageRect,
-                                  docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin,
-                                  textContainerPadding: textContainerPadding)
+                                  docRect: docRect, attributes: attributes, lineNumberRightMargin: lineNumberRightMargin)
             } else {
                 let numberString = "\(rowNumber)" as NSString
                 let size = numberString.size(withAttributes: attributes)
                 let xPosition = docRect.minX - lineNumberRightMargin - size.width
-                let yPosition = docRect.minY - textContainerPadding + rect.minY
+                let yPosition = docRect.minY + rect.minY
                 numberString.draw(at: NSPoint(x: xPosition, y: yPosition), withAttributes: attributes)
             }
             rowNumber += 1
@@ -196,8 +188,7 @@ class LineNumberDrawer {
     /// 縦書きの行番号を描画（上マージン内に90度回転）
     private static func drawVerticalNumber(_ number: Int, rect: NSRect, pageRect: NSRect, docRect: NSRect,
                                             attributes: [NSAttributedString.Key: Any],
-                                            lineNumberRightMargin: CGFloat,
-                                            textContainerPadding: CGFloat = 0.0) {
+                                            lineNumberRightMargin: CGFloat) {
         let numberString = "\(number)" as NSString
         let font = attributes[.font] as? NSFont ?? defaultFont
         let charAttributes: [NSAttributedString.Key: Any] = [
@@ -213,9 +204,8 @@ class LineNumberDrawer {
 
         // 縦書き：列のX位置を計算
         // rect.origin.yはテキストコンテナ座標系での列位置
-        // textContainerPaddingは印刷時のlineFragmentPaddingオフセット補正
         let containerWidth = docRect.width
-        let columnX = docRect.minX + (containerWidth - (rect.origin.y - textContainerPadding) - rect.height)
+        let columnX = docRect.minX + (containerWidth - rect.origin.y - rect.height)
 
         // 上マージン内に配置
         let yPosition = docRect.minY - lineNumberRightMargin - rotatedHeight

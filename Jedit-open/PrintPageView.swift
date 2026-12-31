@@ -214,7 +214,9 @@ class PrintPageView: NSView {
         // LayoutManagerをTextStorageに追加
         printTextStorage.addLayoutManager(layoutManager)
 
-        // テキストコンテナのサイズを計算
+        // テキストコンテナのサイズを計算 (ページ表示の MultiplePageView.documentSizeInPage と同じ)
+        // lineFragmentPadding は行方向 (コンテナの幅) にしか効かない。行直交方向 (高さ) にも足すと、
+        // 本文の領域より 10pt 大きい枠に組むことになり、改ページがページ表示とずれる。
         let padding: CGFloat = 5.0  // NSTextContainer.lineFragmentPadding のデフォルト値
         // スケールが 100% 未満なら 1 ページに収まる本文が増えるよう、
         // 本文領域を 1/scale に広げてレイアウトする（描画時に scale 倍で縮小する）。
@@ -224,10 +226,10 @@ class PrintPageView: NSView {
         let containerHeight: CGFloat
         if isVerticalLayout {
             containerWidth = contentDown + (padding * 2)
-            containerHeight = contentAcross + (padding * 2)
+            containerHeight = contentAcross
         } else {
             containerWidth = contentAcross + (padding * 2)
-            containerHeight = contentDown + (padding * 2)
+            containerHeight = contentDown
         }
 
         // テキストが空の場合は1ページのみ
@@ -438,6 +440,13 @@ class PrintPageView: NSView {
         }
     }
 
+    /// ページは余白を含む用紙全体の大きさで描くので、用紙の左下にそのまま置く。
+    /// 既定では余白の内側の中央に置かれ、左右や上下の余白が違うと、その差の半分だけずれて
+    /// 文字が紙の端で切れることがある。
+    override func locationOfPrintRect(_ rect: NSRect) -> NSPoint {
+        return .zero
+    }
+
     override func rectForPage(_ page: Int) -> NSRect {
         let pageIndex = page - 1  // 1始まりを0始まりに変換
         guard pageIndex >= 0, pageIndex < numberOfPages else {
@@ -539,7 +548,7 @@ class PrintPageView: NSView {
                 transform.rotate(byDegrees: 90)
                 transform.concat()
 
-                let textOrigin = NSPoint(x: -padding, y: -padding)
+                let textOrigin = NSPoint(x: -padding, y: 0)
                 layoutManager.drawBackground(forGlyphRange: glyphRange, at: textOrigin)
                 layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: textOrigin)
 
@@ -568,7 +577,7 @@ class PrintPageView: NSView {
                 drawAttachmentsForVerticalLayout(glyphRange: glyphRange, padding: padding, docRect: scaledDocRect)
             } else {
                 // 横書き：通常の描画
-                let textOrigin = NSPoint(x: scaledDocRect.minX - padding, y: scaledDocRect.minY - padding)
+                let textOrigin = NSPoint(x: scaledDocRect.minX - padding, y: scaledDocRect.minY)
                 layoutManager.drawBackground(forGlyphRange: glyphRange, at: textOrigin)
                 layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: textOrigin)
 
@@ -615,8 +624,7 @@ class PrintPageView: NSView {
                 isVerticalLayout: isVerticalLayout,
                 lineNumberFont: LineNumberDrawer.defaultFont,
                 lineNumberColor: lineNumberColor,
-                lineNumberRightMargin: LineNumberDrawer.defaultRightMargin,
-                textContainerPadding: 5.0  // NSTextContainer.lineFragmentPadding
+                lineNumberRightMargin: LineNumberDrawer.defaultRightMargin
             )
             LineNumberDrawer.drawLineNumbers(info: lineNumberInfo, forPageNumber: pageIndex, in: scaledPageRect, docRect: scaledDocRect)
         }
@@ -773,12 +781,12 @@ class PrintPageView: NSView {
 
             // コンテナ座標から画面座標への変換
             // 回転変換: translate(docRect.maxX, docRect.minY) + rotate(+90°)
-            // textOrigin = (-padding, -padding) → コンテナ原点が(-padding,-padding)にオフセット
+            // textOrigin = (-padding, 0) → コンテナ原点が行方向だけ -padding にオフセット
             //
-            // コンテナ座標(x,y) → 描画座標(x-padding, y-padding) → 回転後の画面座標:
-            //   画面X = docRect.maxX - (y - padding)   [コンテナY → 画面Xは右から左]
+            // コンテナ座標(x,y) → 描画座標(x-padding, y) → 回転後の画面座標:
+            //   画面X = docRect.maxX - y               [コンテナY → 画面Xは右から左]
             //   画面Y = docRect.minY + (x - padding)   [コンテナX → 画面Yは上から下]
-            let screenX = docRect.maxX - (containerY + attachmentSize.height - padding)
+            let screenX = docRect.maxX - (containerY + attachmentSize.height)
             let screenY = docRect.minY + (containerX - padding)
             // 画面でのサイズ: コンテナのheight→画面のwidth, コンテナのwidth→画面のheight
             let screenWidth = attachmentSize.height
