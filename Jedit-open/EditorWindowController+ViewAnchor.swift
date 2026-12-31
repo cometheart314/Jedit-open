@@ -87,6 +87,53 @@ extension EditorWindowController {
         return (scrollView, textViews, layoutManager)
     }
 
+    // MARK: 読み直し
+
+    /// 書類を読み直す前に、各ペインの選択範囲と先頭の行を控える。
+    func captureViewAnchors() -> [Int: ViewAnchor] {
+        var anchors: [Int: ViewAnchor] = [:]
+        for pane in 0...1 {
+            guard let first = paneContents(pane)?.textViews.first else { continue }
+            // 組んでいる途中の長い書類では、行の位置を調べない (調べると残りを一度に組んでしまう)
+            let position = isLayingOutLongText ? nil : topLinePosition(inPane: pane)
+            anchors[pane] = ViewAnchor(characterIndex: position?.characterIndex ?? 0,
+                                       edgeOffset: position?.edgeOffset ?? 0,
+                                       selectedRanges: first.selectedRanges,
+                                       selectionAffinity: first.selectionAffinity,
+                                       focusedPane: nil)
+        }
+        return anchors
+    }
+
+    /// 書類を読み直したあとに、控えた選択範囲と先頭の行に戻す。本文が短くなっていれば、終わりに詰める。
+    func restoreViewAnchors(_ anchors: [Int: ViewAnchor]) {
+        guard let length = textDocument?.textStorage.length else { return }
+        let clamped = anchors.mapValues { anchor in
+            var ranges: [NSValue] = []
+            for range in anchor.selectedRanges.map(\.rangeValue) {
+                let location = min(range.location, length)
+                let value = NSValue(range: NSRange(location: location, length: min(range.length, length - location)))
+                if !ranges.contains(value) { ranges.append(value) }
+            }
+            return ViewAnchor(characterIndex: anchor.characterIndex, edgeOffset: anchor.edgeOffset,
+                              selectedRanges: ranges, selectionAffinity: anchor.selectionAffinity, focusedPane: nil)
+        }
+        viewAnchorGeneration += 1
+        let generation = viewAnchorGeneration
+        // 選択範囲は、続けて入力できるようにすぐ戻す
+        for (pane, anchor) in clamped {
+            guard let first = paneContents(pane)?.textViews.first, !anchor.selectedRanges.isEmpty,
+                  first.textStorage === textDocument?.textStorage else { continue }
+            (first as? JeditTextView)?.isMirroringSelection = true
+            first.setSelectedRanges(anchor.selectedRanges, affinity: anchor.selectionAffinity, stillSelecting: false)
+            (first as? JeditTextView)?.isMirroringSelection = false
+        }
+        // 本文を入れ替えた直後は組み終わっていないので、位置は次のランループから合わせる
+        DispatchQueue.main.async { [weak self] in
+            self?.applyViewAnchors(clamped, state: ViewAnchorState(), generation: generation, repeats: true)
+        }
+    }
+
     // MARK: 拡大・縮小
 
     /// 倍率の変更 (`zoom`) の前後で、各ペインの先頭の行を同じ位置に保つ。

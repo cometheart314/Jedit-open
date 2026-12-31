@@ -892,7 +892,7 @@ extension Document {
         // 適用されてしまうのを避けるため、プレーンテキストとして読み込む。
         let effectiveTypeName: String
         if Self.isMarkdownType(typeName) {
-            if UserDefaults.standard.bool(forKey: "openMarkdownAsPlainText") {
+            if UserDefaults.standard.bool(forKey: "openMarkdownAsPlainText") || isReloadingMarkdownSource {
                 effectiveTypeName = "public.plain-text"
             } else {
                 effectiveTypeName = "public.rtf"
@@ -1470,11 +1470,12 @@ extension Document {
             self.hasBOM = bomDetected
             self.lineEnding = detectedLineEnding
             // 仮の空コンテンツを設定（ウインドウ表示後に実際のMarkdownをパースする）
-            self.textStorage.setAttributedString(NSAttributedString(string: " "))
+            self.textStorage.setAttributedString(NSAttributedString(string: Self.markdownPlaceholder))
             self.presetData = NewDocData.richText
             self.isImportedDocument = true
             self.isMarkdownDocument = true
             self.originalMarkdownText = markdownText
+            self.markdownSourceAwaitingRender = markdownText
 
             // Markdown 用の行間設定（lineHeightMultiple = 1.8）
             self.presetData?.format.lineHeightMultiple = 1.8
@@ -1485,6 +1486,27 @@ extension Document {
             NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: self)
         }
     }
+
+    /// Markdown の書類としてファイルに書く内容。
+    /// 本文がまだ仮の空白なら、読み込んだソースを書く。仮の空白に何かが入力されていれば、
+    /// 入力した分だけで上書きすることも、入力を黙って捨てることもないよう、保存を断る。
+    func markdownTextToSave(to url: URL) throws -> String {
+        if let source = markdownSourceAwaitingRender {
+            guard textStorage.string == Self.markdownPlaceholder else {
+                throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
+                    NSLocalizedDescriptionKey: String(format: "The document “%@” was not saved.".localized, url.lastPathComponent),
+                    NSLocalizedRecoverySuggestionErrorKey: "The document’s text couldn’t be displayed, so it wasn’t saved, to protect the file. Copy what you typed, then close the document and open it again.".localized,
+                ])
+            }
+            return source
+        }
+        // 元の Markdown テキストがあればそのまま使う（編集許可時にクリアされる）
+        // なければ NSAttributedString → Markdown 逆変換
+        return originalMarkdownText ?? MarkdownParser.markdownString(from: textStorage)
+    }
+
+    /// 整形するまでの間、本文に入れておく仮の内容
+    static let markdownPlaceholder = " "
 
     // MARK: - Text Clipping Support
 

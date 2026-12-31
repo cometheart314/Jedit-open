@@ -47,6 +47,17 @@ import os
 //   2. それでも revert に来た場合 (別経路の検出) も同じ照合で読み直しを省く。
 //   3. 内容が本当に違って読み直すときは、選択範囲とスクロール位置を保つ。
 //
+// 外の変更と自分の変更がぶつかったとき:
+//   4. ほかの書き手が協調書き込みをすると、NSDocument は未保存の入力があっても、
+//      たずねずに読み直す (macOS 27.3 で確認)。.forReplacing とオプションなしでは
+//      書き終えたあとで入力をバージョンに書き出してから、.forMerging では書く前に
+//      savePresentedItemChanges で書類のファイルに保存してから読み直す。後者は入力が
+//      バージョンにも残らない。そこで、この読み直しを revert(toContentsOf:) で止め、
+//      どちらを残すかをたずねる。選ばなかったほうはバージョンに残す。
+//   5. 上書き保存は AppKit の安全保存を使わない (Document.writeSafely) ので、外の変更を
+//      「このまま保存」で上書きしても、AppKit は外の変更をバージョンに残さない。
+//      上書きの直前に、ディスクの内容が最後に読み書きした内容と違えば自分で残す。
+//
 // 診断ログ: subsystem `jp.co.artman21.Jedit`, category `externalChange`。
 //   /usr/bin/log show --last 30m --info --debug \
 //     --predicate 'subsystem == "jp.co.artman21.Jedit" AND category == "externalChange"'
@@ -58,9 +69,27 @@ struct DiskContentSnapshot: Sendable {
     /// 記録時点 (または内容が同じと確かめた時点) のディスク上の更新日時
     var modificationDate: Date?
 
-    func hasSameContent(as other: DiskContentSnapshot) -> Bool {
+    nonisolated func hasSameContent(as other: DiskContentSnapshot) -> Bool {
         size == other.size && digest == other.digest
     }
+}
+
+/// ほかの書き手の協調書き込みの間と、そのあとの読み直しまでの状態
+struct CoordinatedWriteState: Sendable {
+    /// ほかの書き手に渡している
+    var isWriterActive = false
+    /// 渡している間に、書き手のために未保存の変更をファイルに保存した
+    var savedChangesForWriter = false
+    /// 書き手がファイルを変えたので、このあと NSDocument が読み直す
+    var expectsReload = false
+    /// 読み直す前に、NSDocument が未保存の変更をバージョンに書き出した
+    var preservedChanges = false
+}
+
+/// どちらの内容を残すかをたずねている間の状態
+struct ExternalChangeQuestion {
+    /// 自分の変更内容は、もうバージョンに残っている
+    var changesArePreserved: Bool
 }
 
 extension Document {
@@ -194,6 +223,7 @@ extension Document {
             if let diskDate = diskDate {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
+                    self.forgetExpectedReload()
                     let old = self.fileModificationDate
                     self.fileModificationDate = diskDate
                     Self.externalChangeLog.info("fileModificationDate synced: \(String(describing: old), privacy: .public) -> \(String(describing: diskDate), privacy: .public)")
@@ -206,12 +236,52 @@ extension Document {
         super.presentedItemDidChange()
     }
 
+    override nonisolated func relinquishPresentedItem(toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) {
+        super.relinquishPresentedItem(toWriter: { [weak self] reacquirer in
+            self?.coordinatedWriteLock.withLock { $0 = CoordinatedWriteState(isWriterActive: true) }
+            writer { [weak self] in
+                if let self {
+                    // 何も書かれていなければ、NSDocument も読み直さない
+                    let changed = self.presentedItemURL.map { !self.diskStatUnchangedSinceLastSnapshot(at: $0) } ?? false
+                    self.coordinatedWriteLock.withLock {
+                        $0.isWriterActive = false
+                        $0.expectsReload = changed
+                    }
+                }
+                reacquirer?()
+            }
+        })
+    }
+
+    /// 書類を書き終えたときに呼ぶ
+    nonisolated func noteDocumentWritten(for saveOperation: NSDocument.SaveOperationType) {
+        coordinatedWriteLock.withLock {
+            if saveOperation == .autosaveElsewhereOperation {
+                if $0.expectsReload { $0.preservedChanges = true }
+            } else if $0.isWriterActive {
+                $0.savedChangesForWriter = true
+            } else {
+                $0.expectsReload = false
+            }
+        }
+    }
+
+    /// 読み直しは来ない (内容が同じ、または利用者が自分で戻す)
+    nonisolated func forgetExpectedReload() {
+        coordinatedWriteLock.withLock { $0 = CoordinatedWriteState(isWriterActive: $0.isWriterActive) }
+    }
+
     override nonisolated func presentedItemDidMove(to newURL: URL) {
         Self.externalChangeLog.info("presentedItemDidMove: -> \(newURL.lastPathComponent, privacy: .private) fileID=\(Self.fileIdentifierDescription(of: newURL), privacy: .public)")
         super.presentedItemDidMove(to: newURL)
     }
 
     // MARK: - Revert
+
+    override func revertToSaved(_ sender: Any?) {
+        forgetExpectedReload()
+        super.revertToSaved(sender)
+    }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
         let isOwnFile = fileURL.map { $0.standardizedFileURL == url.standardizedFileURL } ?? false
@@ -232,62 +302,248 @@ extension Document {
             return
         }
 
+        if isOwnFile, !isPerformingInternalRevert {
+            // たずねている間にまた書き換えられた。答えたときに、そのときのファイルの内容を使う。
+            if externalChangeQuestion != nil {
+                // ファイルごと置き換えられると、先に残したバージョンはたどれなくなることがあるので、残し直す
+                externalChangeQuestion?.changesArePreserved = false
+                return
+            }
+
+            let state = coordinatedWriteLock.withLock { state in
+                defer { state = CoordinatedWriteState(isWriterActive: state.isWriterActive) }
+                return state
+            }
+            let isComposing = editorTextViews.contains { $0.hasMarkedText() }
+            if state.expectsReload, edited || state.savedChangesForWriter || isComposing {
+                if diskContentMatchesLastSnapshot(at: url) {
+                    // 日時などが変わっただけ。変更は未保存のまま残し、次の保存で警告されないようにする。
+                    if let diskDate = Self.diskModificationDate(of: url) { fileModificationDate = diskDate }
+                    Self.externalChangeLog.info("revert skipped: unsaved changes are kept, disk content is unchanged")
+                    return
+                }
+                askWhichContentToKeep(changesArePreserved: state.preservedChanges && !isComposing)
+                return
+            }
+        }
+
         // 本当に内容が変わっていて読み直す場合でも、選択範囲とスクロール位置は保つ
-        let saved = captureViewStateForRevert()
+        let restoreViewState = captureViewStateForRevert()
+        isReloadingMarkdownSource = isMarkdownSource
+        defer { isReloadingMarkdownSource = false }
         try super.revert(toContentsOf: url, ofType: typeName)
-        restoreViewStateAfterRevert(saved)
+        // Markdown の本文は、読み込みでは仮の空白だけが入り、開くときはウインドウを出してから整形する
+        renderMarkdownFromSource()
+        restoreViewState()
+    }
+
+    // MARK: - どちらの内容を残すか
+
+    private var editorTextViews: [NSTextView] {
+        windowControllers.compactMap { $0 as? EditorWindowController }
+            .flatMap { wc in (0...1).flatMap { wc.paneContents($0)?.textViews ?? [] } }
+    }
+
+    private func askWhichContentToKeep(changesArePreserved: Bool) {
+        // 変換途中の文字は、確定して自分の変更内容に含める
+        for textView in editorTextViews where textView.hasMarkedText() {
+            textView.unmarkText()
+            textView.inputContext?.discardMarkedText()
+        }
+        externalChangeQuestion = ExternalChangeQuestion(changesArePreserved: changesArePreserved)
+        // 書き手のために保存していたときも、答えるまでは未保存として扱う
+        updateChangeCount(.changeDone)
+        presentExternalChangeQuestion()
+    }
+
+    private func presentExternalChangeQuestion() {
+        let alert = NSAlert()
+        alert.messageText = String(format: "The document “%@” was changed by another app or device.".localized, displayName)
+        alert.informativeText = "You have changes that haven’t been saved. Choose which version to keep. The other version will be kept in the document’s version history.".localized
+        alert.addButton(withTitle: "Keep My Changes".localized)
+        alert.addButton(withTitle: "Use the New Version".localized)
+        runExternalChangeAlert(alert) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.keepOwnChanges() } else { self?.useExternalChange() }
+        }
+    }
+
+    private func runExternalChangeAlert(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window = windowForSheet {
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(alert.runModal())
+        }
+    }
+
+    /// 自分の変更内容で上書きする。外の変更は、書き込む直前にバージョンに残す。
+    private func keepOwnChanges() {
+        externalChangeQuestion = nil
+        guard let url = fileURL else { return }
+        let recordedDate = fileModificationDate
+        // 利用者はもう答えたので、NSDocument に同じことをたずねさせない
+        fileModificationDate = Self.diskModificationDate(of: url)
+        isKeepingOwnChanges = true
+        autosave(withImplicitCancellability: false) { [weak self] error in
+            self?.isKeepingOwnChanges = false
+            self?.allowsOverwritingUnpreservedChange = false
+            guard let self, let error else { return }
+            self.fileModificationDate = recordedDate
+            self.presentSaveError(error)
+        }
+    }
+
+    /// 外の変更をバージョンに残せないまま、自分の変更内容で上書きする
+    fileprivate func overwriteWithoutPreserving() {
+        allowsOverwritingUnpreservedChange = true
+        keepOwnChanges()
+    }
+
+    private func presentSaveError(_ error: Error) {
+        guard let window = windowForSheet else {
+            presentError(error)
+            return
+        }
+        presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
+    }
+
+    /// 新しい内容に読み直す。自分の変更内容は、先にバージョンに残す。
+    private func useExternalChange() {
+        guard let url = fileURL, let typeName = fileType else {
+            externalChangeQuestion = nil
+            return
+        }
+        if externalChangeQuestion?.changesArePreserved != true {
+            do {
+                try preserveOwnChanges(of: url, ofType: typeName)
+            } catch {
+                Self.externalChangeLog.error("own changes could not be preserved: \(String(describing: error), privacy: .public)")
+                let alert = NSAlert()
+                alert.messageText = "Your changes couldn’t be kept as a version.".localized
+                alert.informativeText = "If you use the new version, your changes will be lost.".localized
+                alert.addButton(withTitle: "Cancel".localized)
+                alert.addButton(withTitle: "Use the New Version".localized).hasDestructiveAction = true
+                runExternalChangeAlert(alert) { [weak self] response in
+                    guard let self else { return }
+                    if response == .alertFirstButtonReturn {
+                        self.presentExternalChangeQuestion()
+                    } else {
+                        self.externalChangeQuestion?.changesArePreserved = true
+                        self.useExternalChange()
+                    }
+                }
+                return
+            }
+        }
+        externalChangeQuestion = nil
+        isPerformingInternalRevert = true
+        defer { isPerformingInternalRevert = false }
+        do {
+            var coordinationError: NSError?
+            var result: Result<Void, Error> = .success(())
+            NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+                result = Result { try self.revert(toContentsOf: readURL, ofType: typeName) }
+            }
+            if let coordinationError { throw coordinationError }
+            try result.get()
+            undoManager?.removeAllActions()
+            updateChangeCount(.changeCleared)
+        } catch {
+            presentSaveError(error)
+        }
+    }
+
+    // MARK: - バージョンに残す
+
+    /// 自分の変更内容を、書類のファイルには書かずにバージョンに残す
+    private func preserveOwnChanges(of url: URL, ofType typeName: String) throws {
+        let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                 appropriateFor: FileManager.default.temporaryDirectory, create: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let copy = folder.appendingPathComponent(url.lastPathComponent)
+        try write(to: copy, ofType: typeName, for: .autosaveElsewhereOperation, originalContentsURL: nil)
+        try NSFileVersion.addOfItem(at: url, withContentsOf: copy)
+    }
+
+    /// 上書きしようとしているディスクの内容が、最後に読み書きした内容と違えば、バージョンに残す。
+    /// 残せなければ、上書きしてよいかをたずねるエラーを投げる。違わなければ何もしない。
+    nonisolated func preserveExternalChangeBeforeOverwriting(at url: URL) throws {
+        // ふつうの保存では、日時とサイズを見るだけで済む
+        guard diskContentSnapshotLock.withLock({ $0 }) != nil,
+              !diskStatUnchangedSinceLastSnapshot(at: url),
+              FileManager.default.fileExists(atPath: url.path),
+              !diskContentMatchesLastSnapshot(at: url) else { return }
+        do {
+            try NSFileVersion.addOfItem(at: url, withContentsOf: url)
+            Self.externalChangeLog.info("external change preserved as a version before overwriting \(url.lastPathComponent, privacy: .private)")
+        } catch {
+            Self.externalChangeLog.error("external change could not be preserved: \(String(describing: error), privacy: .public)")
+            if MainActor.assumeIsolated({ self.allowsOverwritingUnpreservedChange }) { return }
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
+                NSLocalizedDescriptionKey: String(format: "The document “%@” was not saved.".localized, url.lastPathComponent),
+                NSLocalizedRecoverySuggestionErrorKey: "The document was changed by another app or device, and that version couldn’t be kept. If you save, the other changes will be lost.".localized,
+                NSLocalizedRecoveryOptionsErrorKey: ["Cancel".localized, "Save Anyway".localized],
+                NSRecoveryAttempterErrorKey: OverwriteRecoveryAttempter(document: self),
+                NSUnderlyingErrorKey: error,
+            ])
+        }
+    }
+
+    /// 開いてから (読み直してから) 最初に上書きする前に、ディスクの内容をバージョンに残す。
+    /// 直接書き込むと、AppKit は上書きしたあとの内容しか残さず、開いたときの内容に戻せなくなる。
+    /// 残せない場所 (バージョンに対応していないボリュームなど) でも、保存は続ける。
+    nonisolated func preserveOriginalBeforeFirstOverwrite(at url: URL) {
+        let isFirst = hasUnpreservedOriginalLock.withLock { value in
+            defer { value = false }
+            return value
+        }
+        guard isFirst, let current = Self.makeDiskContentSnapshot(of: url) else { return }
+        // 前に編集したときの最後の内容として、もう残っていることが多い
+        let newest = NSFileVersion.otherVersionsOfItem(at: url)?
+            .max { ($0.modificationDate ?? .distantPast) < ($1.modificationDate ?? .distantPast) }
+        if let newest, Self.makeDiskContentSnapshot(of: newest.url)?.hasSameContent(as: current) == true { return }
+        do {
+            try NSFileVersion.addOfItem(at: url, withContentsOf: url)
+        } catch {
+            Self.externalChangeLog.error("original content could not be preserved: \(String(describing: error), privacy: .public)")
+        }
     }
 
     // MARK: - Selection / scroll preservation
 
-    private struct PaneViewState {
-        weak var textView: NSTextView?
-        let selectedRanges: [NSRange]
-        weak var clipView: NSClipView?
-        let scrollOrigin: NSPoint?
-    }
-
-    private func captureViewStateForRevert() -> [PaneViewState] {
-        var states: [PaneViewState] = []
+    /// 読み直す前の選択範囲と、見えている先頭の行を控え、読み直したあとに戻す処理を返す
+    private func captureViewStateForRevert() -> () -> Void {
+        var restorers: [() -> Void] = []
         for case let wc as EditorWindowController in windowControllers {
-            let panes: [([NSTextView], NSScrollView?)] = [
-                (wc.textViews1, wc.scrollView1),
-                (wc.textViews2, wc.scrollView2),
-            ]
-            for (textViews, scrollView) in panes {
-                guard let textView = textViews.first else { continue }
-                let clip = scrollView?.contentView
-                states.append(PaneViewState(
-                    textView: textView,
-                    selectedRanges: textView.selectedRanges.map { $0.rangeValue },
-                    clipView: clip,
-                    scrollOrigin: clip?.bounds.origin))
-            }
+            let anchors = wc.captureViewAnchors()
+            restorers.append { [weak wc] in wc?.restoreViewAnchors(anchors) }
         }
-        return states
+        return { restorers.forEach { $0() } }
+    }
+}
+
+/// 外の変更をバージョンに残せなかったときのエラーで、「残さずに保存」を選べるようにする
+private final class OverwriteRecoveryAttempter: NSObject {
+    private nonisolated(unsafe) weak var document: Document?
+
+    nonisolated init(document: Document) {
+        self.document = document
     }
 
-    private func restoreViewStateAfterRevert(_ states: [PaneViewState]) {
-        let length = textStorage.length
-        for state in states {
-            guard let textView = state.textView, textView.textStorage === textStorage else { continue }
-            let clamped = state.selectedRanges.map { range -> NSValue in
-                let location = min(range.location, length)
-                let rangeLength = min(range.length, length - location)
-                return NSValue(range: NSRange(location: location, length: rangeLength))
-            }
-            if !clamped.isEmpty {
-                textView.setSelectedRanges(clamped, affinity: .downstream, stillSelecting: false)
-            }
+    /// true を返すと、NSDocument は書き込まずに保存できたものとして扱い、「変更なし」にする (macOS 27.3 で確認)。
+    /// そのため失敗のままにして、このあと自分で保存し直す。
+    override func attemptRecovery(fromError error: Error, optionIndex recoveryOptionIndex: Int) -> Bool {
+        if recoveryOptionIndex == 1 {
+            DispatchQueue.main.async { [weak document] in document?.overwriteWithoutPreserving() }
         }
-        // 全文差し替え直後はレイアウトが推定値なので、スクロール位置は次の runloop で戻す
-        DispatchQueue.main.async {
-            for state in states {
-                guard let clip = state.clipView, let origin = state.scrollOrigin,
-                      let scrollView = clip.enclosingScrollView else { continue }
-                clip.scroll(to: origin)
-                scrollView.reflectScrolledClipView(clip)
-            }
-        }
+        return false
+    }
+
+    override func attemptRecovery(fromError error: Error, optionIndex recoveryOptionIndex: Int, delegate: Any?,
+                                  didRecoverSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        let recovered = attemptRecovery(fromError: error, optionIndex: recoveryOptionIndex)
+        guard let delegate = delegate as? NSObject, let didRecoverSelector,
+              let implementation = delegate.method(for: didRecoverSelector) else { return }
+        typealias DidRecover = @convention(c) (NSObject, Selector, ObjCBool, UnsafeMutableRawPointer?) -> Void
+        unsafeBitCast(implementation, to: DidRecover.self)(delegate, didRecoverSelector, ObjCBool(recovered), contextInfo)
     }
 }

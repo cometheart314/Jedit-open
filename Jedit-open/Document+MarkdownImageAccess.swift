@@ -26,6 +26,7 @@ extension Document {
         let baseURL = fileURL?.deletingLastPathComponent()
         let attributedString = MarkdownParser.attributedString(from: markdownText, baseURL: baseURL)
         textStorage.setAttributedString(attributedString)
+        markdownSourceAwaitingRender = nil
         markdownDidRender()
 
         MarkdownParser.loadRemoteImages(in: textStorage) { [weak self] in

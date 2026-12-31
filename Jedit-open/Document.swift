@@ -316,6 +316,10 @@ class Document: NSDocument {
     /// 元の Markdown テキスト（将来の拡張用に保持）
     var originalMarkdownText: String?
 
+    /// 読み込んだ Markdown のソースで、まだ整形して本文に入れていないもの。本文は仮の空白だけなので、
+    /// これがある間は、本文から作った内容でファイルを上書きしない (`markdownTextToSave`)。
+    var markdownSourceAwaitingRender: String?
+
     /// 画像のフォルダへのアクセスをたずねる帯を、ユーザーが閉じた (この書類では出さない)
     var imageFolderAccessBarDismissed = false
 
@@ -475,10 +479,30 @@ class Document: NSDocument {
     /// 触るのでロックで守る。詳細は Document+ExternalChange.swift。
     nonisolated let diskContentSnapshotLock = OSAllocatedUnfairLock<DiskContentSnapshot?>(initialState: nil)
 
+    /// ほかの書き手が協調書き込み (NSFileCoordinator) をしている間と、そのあと NSDocument が
+    /// 読み直すまでの状態。ファイルプレゼンタのキューからも触る。Document+ExternalChange.swift。
+    nonisolated let coordinatedWriteLock = OSAllocatedUnfairLock(initialState: CoordinatedWriteState())
+
+    /// 外の変更と未保存の入力の、どちらを残すかをたずねている間の状態。たずねていなければ nil。
+    var externalChangeQuestion: ExternalChangeQuestion?
+
+    /// たずねた答えに従って、外の変更を自分の変更内容で上書きしている最中か。
+    var isKeepingOwnChanges = false
+
+    /// ファイルから読んだ内容を、まだ一度も上書きしていない。最初に上書きする前に、バージョンに残す。
+    /// 保存する側のスレッドからも触るのでロックで守る。Document+ExternalChange.swift。
+    nonisolated let hasUnpreservedOriginalLock = OSAllocatedUnfairLock(initialState: false)
+
+    /// 外の変更をバージョンに残せなくても上書きしてよいと利用者が答え、その保存をしている最中か。
+    var allowsOverwritingUnpreservedChange = false
+
     /// 保存処理が自分で行う読み直し (プレーン⇄リッチ変換後) の最中かどうか。
     /// この読み直しは内容が同じでも書類状態を組み直すのが目的なので、
     /// 「内容が同じなら読み直さない」判定から外す。
     var isPerformingInternalRevert = false
+
+    /// Markdown のソースを編集している書類の読み直しの最中か。整形した表示に切り替えずに、ソースのまま読む。
+    nonisolated(unsafe) var isReloadingMarkdownSource = false
 
     /// 新規ドキュメントのシリアル番号管理（日付別）
     private static var dailySerialNumbers: [String: Int] = [:]
@@ -594,6 +618,12 @@ class Document: NSDocument {
     /// クラッシュ・強制終了時の唯一の救済だからである。
     override func autosave(withImplicitCancellability autosavingIsImplicitlyCancellable: Bool,
                            completionHandler: @escaping (Error?) -> Void) {
+        // どちらの内容を残すかをたずねている間は書き込まない。閉じる・終了するための保存は、
+        // 答えるまで取りやめさせる。
+        if externalChangeQuestion != nil {
+            completionHandler(autosavingIsImplicitlyCancellable ? nil : CocoaError(.userCancelled))
+            return
+        }
         if autosavingIsImplicitlyCancellable, fileURL != nil,
            UserDefaults.standard.bool(forKey: UserDefaults.Keys.disableAutosaveWhileTyping) {
             // 保存しなかったが失敗ではない。hasUnautosavedChanges は true のまま残り、
@@ -1055,6 +1085,12 @@ class Document: NSDocument {
 
     /// 保存完了後にプリセットデータを拡張属性に書き込む
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
+        // どちらの内容を残すかをたずねている間は、書類のファイルに書き込まない
+        if externalChangeQuestion != nil, saveOperation == .saveOperation || saveOperation == .autosaveInPlaceOperation {
+            completionHandler(CocoaError(.userCancelled))
+            return
+        }
+
         // 保存前にプリセットデータを現在のウィンドウ状態で更新
         updatePresetDataFromCurrentState()
 
@@ -1125,6 +1161,7 @@ class Document: NSDocument {
                saveOperation == .saveOperation || saveOperation == .autosaveInPlaceOperation,
                self.documentType != .rtfd {
                 do {
+                    try self.preserveExternalChangeBeforeOverwriting(at: url)
                     try self.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: nil)
                     // 安全保存を経由していないため、NSDocument の保存後処理に相当する
                     // 内部状態の更新を自前で行う
@@ -1295,11 +1332,7 @@ class Document: NSDocument {
             || saveOperation == .saveAsOperation
             || saveOperation == .autosaveInPlaceOperation
             || saveOperation == .autosaveElsewhereOperation {
-            // 元の Markdown テキストがあればそのまま使う（編集許可時にクリアされる）
-            // なければ NSAttributedString → Markdown 逆変換
-            let markdown = MainActor.assumeIsolated {
-                self.originalMarkdownText ?? MarkdownParser.markdownString(from: self.textStorage)
-            }
+            let markdown = try MainActor.assumeIsolated { try self.markdownTextToSave(to: url) }
             guard let markdownData = markdown.data(using: .utf8) else {
                 throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteInapplicableStringEncodingError, userInfo: [
                     NSLocalizedDescriptionKey: "Could not encode Markdown text as UTF-8."
@@ -1384,8 +1417,15 @@ class Document: NSDocument {
         // FileWrapper のアトミック書き込み (write(to:) 経由) は許可されるので、
         // パッケージでも安全保存を経由せず直接書き込む。
         let usesRelatedItemAccess = MainActor.assumeIsolated { self.usesRelatedItemAccessForSaving }
+        // 直接書き込むと、上書きされる外の変更を AppKit がバージョンに残さないので、先に残す。
+        // 安全保存でも、AppKit がたずねた「このまま保存」のときにしか残さない。
+        if isOverwrite, !isPackage || usesRelatedItemAccess || MainActor.assumeIsolated({ self.isKeepingOwnChanges }) {
+            try preserveExternalChangeBeforeOverwriting(at: url)
+            preserveOriginalBeforeFirstOverwrite(at: url)
+        }
         guard isOverwrite, !isPackage || usesRelatedItemAccess else {
             try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
+            noteDocumentWritten(for: saveOperation)
             // 書類ファイルそのものへの保存なら、外部変更の照合材料として内容を記録する
             // (autosaveElsewhere は自動保存先への書き込みなので対象外)
             if saveOperation != .autosaveElsewhereOperation {
@@ -1407,6 +1447,7 @@ class Document: NSDocument {
         // 外部変更の照合材料として、いま書いた内容を記録する。協調書き込みの内側
         // (= 他のプレゼンタへ変更が通知される前) で記録するので取りこぼさない。
         recordDiskContentSnapshot(of: url, reason: "writeSafely(direct)")
+        noteDocumentWritten(for: saveOperation)
         // ここで .sb-* を掃除してはいけない。
         //
         // NSDocument のバージョン保全 (NSFileVersion) は writeSafely から戻ったあとに
@@ -1656,6 +1697,7 @@ class Document: NSDocument {
 
     /// ファイル読み込み後にプリセットデータを拡張属性から読み込んで適用
     override nonisolated func read(from url: URL, ofType typeName: String) throws {
+        MainActor.assumeIsolated { self.markdownSourceAwaitingRender = nil }
         // init() で入った新規書類用のプリセットの UTI は、ファイルから読む書類には当てはまらない
         newDocumentPresetUTI = nil
 
@@ -1687,12 +1729,14 @@ class Document: NSDocument {
 
         // Markdown ファイルの場合
         if Self.isMarkdownType(typeName) || Self.isMarkdownFile(url: url) {
-            if !UserDefaults.standard.bool(forKey: "openMarkdownAsPlainText") {
+            if !UserDefaults.standard.bool(forKey: "openMarkdownAsPlainText"), !isReloadingMarkdownSource {
                 // 拡張子が .md でも実際の内容が RTF の場合はMarkdownとして扱わない
                 if Self.isActuallyRTF(url: url) {
                     // RTFとして通常フローで読み込む
                 } else {
                     try readMarkdownDocument(from: url)
+                    recordDiskContentSnapshotInBackground(of: url, reason: "read")
+                    hasUnpreservedOriginalLock.withLock { $0 = true }
                     // Markdown 書類でも presetData (ツールバー項目識別子等) を
                     // xattr から復元する。readMarkdownDocument 内で設定した
                     // Markdown 用デフォルト (preventEditing, lineHeightMultiple)
@@ -1817,6 +1861,7 @@ class Document: NSDocument {
         // 大きなファイルで開く処理を遅らせないよう、ハッシュ計算は裏で行う。
         if !url.lastPathComponent.hasPrefix("JeditShare-") {
             recordDiskContentSnapshotInBackground(of: url, reason: "read")
+            hasUnpreservedOriginalLock.withLock { $0 = true }
         }
 
         // Share Extension からの一時ファイルは新規書類として扱う

@@ -687,3 +687,15 @@
 "Image" = "画像";
 "Header" = "見出し";
 "Cell" = "セル";
+
+/* 外の変更と未保存の変更がぶつかったとき */
+"The document “%@” was changed by another app or device." = "書類“%@”は、ほかのアプリケーションまたは端末で変更されました。";
+"You have changes that haven’t been saved. Choose which version to keep. The other version will be kept in the document’s version history." = "保存していない変更があります。残す内容を選んでください。選ばなかった内容は、書類のバージョンとして残ります。";
+"Keep My Changes" = "自分の変更内容を残す";
+"Use the New Version" = "新しい内容にする";
+"Your changes couldn’t be kept as a version." = "自分の変更内容をバージョンに残せませんでした。";
+"If you use the new version, your changes will be lost." = "新しい内容にすると、自分の変更内容は失われます。";
+"The document “%@” was not saved." = "書類“%@”を保存しませんでした。";
+"The document was changed by another app or device, and that version couldn’t be kept. If you save, the other changes will be lost." = "ほかのアプリケーションまたは端末で変更された内容を、バージョンに残せませんでした。このまま保存すると、その変更は失われます。";
+"The document’s text couldn’t be displayed, so it wasn’t saved, to protect the file. Copy what you typed, then close the document and open it again." = "本文を表示できなかったため、ファイルを守るために保存しませんでした。入力した内容をコピーしてから、書類を閉じて開き直してください。";
+"Save Anyway" = "残さずに保存";

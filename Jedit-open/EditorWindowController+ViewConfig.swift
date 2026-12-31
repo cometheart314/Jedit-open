@@ -875,7 +875,7 @@ extension EditorWindowController {
             //   2. Markdown 由来フラグを下ろす
             //   3. preventEditing を解除して編集可能状態にする
             //   4. textStorage を Markdown ソースで置換
-            let markdownSource = document.originalMarkdownText
+            let markdownSource = document.markdownSourceAwaitingRender ?? document.originalMarkdownText
                 ?? MarkdownParser.markdownString(from: textStorage)
             document.isMarkdownDocument = false
             document.isImportedDocument = false
@@ -898,6 +898,7 @@ extension EditorWindowController {
             } else {
                 textStorage.replaceCharacters(in: range, with: markdownSource)
             }
+            document.markdownSourceAwaitingRender = nil
         }
 
         // Plain → Rich Markdown: 現在のプレーンテキストを Markdown ソースとみなして
