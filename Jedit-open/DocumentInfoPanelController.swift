@@ -204,14 +204,17 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// Document Info タブの内容を更新
     private func updateDocumentInfoTab(for document: Document) {
-        let isPlainText = (document.documentType == .plain)
+        // 値はプレーンテキストと Markdown で表示し、変更できるかはツールバーと同じ条件にする
+        let showsTextFormat = document.showsTextFormat
+        let canChange = document.canChangeTextFormat
 
         // Document Type
         docTypeName?.stringValue = documentTypeName(for: document)
 
-        // Encoding（Plain Text のみ表示）
-        if isPlainText {
+        // Encoding（Plain Text と Markdown のみ表示）
+        if showsTextFormat {
             encodingPopUpButton?.isHidden = false
+            encodingPopUpButton?.isEnabled = canChange
             dotLine1?.isHidden = true
             // 現在のエンコーディングを選択
             let encodingRawValue = document.documentEncoding.rawValue
@@ -227,9 +230,10 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
             dotLine1?.stringValue = "-----"
         }
 
-        // Line Endings（Plain Text のみ表示）
-        if isPlainText {
+        // Line Endings（Plain Text と Markdown のみ表示）
+        if showsTextFormat {
             lineEndingPopUpButton?.isHidden = false
+            lineEndingPopUpButton?.isEnabled = canChange
             dotLine2?.isHidden = true
             // 現在の改行コードを選択
             lineEndingPopUpButton?.selectItem(withTag: document.lineEnding.rawValue)
@@ -239,13 +243,13 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
             dotLine2?.stringValue = "-----"
         }
 
-        // BOM（Plain Text のみ表示）
-        if isPlainText {
+        // BOM（Plain Text と Markdown のみ表示）
+        if showsTextFormat {
             bomCheckBox?.isHidden = false
             bomCheckBox?.state = document.hasBOM ? .on : .off
             // BOM は Unicode 系エンコーディングの場合のみ有効
             let isUnicode = EncodingManager.isUnicodeEncoding(document.documentEncoding)
-            bomCheckBox?.isEnabled = isUnicode
+            bomCheckBox?.isEnabled = isUnicode && canChange
             if !isUnicode {
                 bomCheckBox?.state = .off
             }
@@ -304,8 +308,13 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Document Info タブの内容をクリア
     private func clearDocumentInfoTab() {
         docTypeName?.stringValue = ""
+        encodingPopUpButton?.isHidden = true
+        dotLine1?.isHidden = false
         dotLine1?.stringValue = "-----"
+        lineEndingPopUpButton?.isHidden = true
+        dotLine2?.isHidden = false
         dotLine2?.stringValue = "-----"
+        bomCheckBox?.isHidden = true
         bomCheckBox?.state = .off
         pathTextView?.string = ""
     }
@@ -315,12 +324,21 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
         return NSApp.frontmostDocument(excluding: documentInfoPanel)
     }
 
+    /// エンコーディング・改行コード・BOM を変更できる最前面の書類を返す。
+    /// 変更できない書類なら、パネルの表示を書類の値に戻して nil を返す。
+    private func documentForFormatChange() -> Document? {
+        guard let document = currentDocument(), document.canChangeTextFormat else {
+            updatePanelContents()
+            return nil
+        }
+        return document
+    }
+
     // MARK: - IBActions
 
     @IBAction func bomFlagChanged(_ sender: Any?) {
         guard let checkBox = sender as? NSButton,
-              let document = currentDocument(),
-              document.documentType == .plain else { return }
+              let document = documentForFormatChange() else { return }
 
         let newBOM = (checkBox.state == .on)
         if document.hasBOM != newBOM {
@@ -333,8 +351,7 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
     @IBAction func encodingChanged(_ sender: Any?) {
         guard let popup = sender as? NSPopUpButton,
               let selectedItem = popup.selectedItem,
-              let document = currentDocument(),
-              document.documentType == .plain else { return }
+              let document = documentForFormatChange() else { return }
 
         // representedObject から選択されたエンコーディングを取得
         guard let encodingNumber = selectedItem.representedObject as? NSNumber else { return }
@@ -391,8 +408,7 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
         guard let popup = sender as? NSPopUpButton,
               let selectedItem = popup.selectedItem,
               let newLineEnding = LineEnding(rawValue: selectedItem.tag),
-              let document = currentDocument(),
-              document.documentType == .plain else { return }
+              let document = documentForFormatChange() else { return }
 
         // 現在の改行コードと同じ場合は何もしない
         if document.lineEnding == newLineEnding { return }
@@ -416,6 +432,8 @@ class DocumentInfoPanelController: NSObject, NSTableViewDataSource, NSTableViewD
     private func applyEncodingChange(_ newEncoding: String.Encoding, to document: Document) {
         document.documentEncoding = newEncoding
         document.updateChangeCount(.changeDone)
+        // BOM を付けられるかどうかも変わるので、パネルも更新する
+        updatePanelContents()
         notifyEditorWindowController(for: document)
     }
 

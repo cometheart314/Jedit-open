@@ -313,6 +313,9 @@ class Document: NSDocument {
     /// Markdownファイルから読み込んだ書類かどうか（保存時にMarkdown形式で保存するために使用）
     var isMarkdownDocument: Bool = false
 
+    /// 整形表示の Markdown の書き込み禁止を解除して、ソースを表示しているか
+    var isUnlockedMarkdownSource: Bool = false
+
     /// 元の Markdown テキスト（将来の拡張用に保持）
     var originalMarkdownText: String?
 
@@ -1224,6 +1227,11 @@ class Document: NSDocument {
                 // 等) ではフラグを変えない (ユーザはまだ保存していない扱い)。
                 if saveOperation == .saveOperation || saveOperation == .saveAsOperation {
                     self.hasBeenUserSaved = true
+                    // Markdown のソースを .txt などで別に保存したら、普通のプレーンテキストになる
+                    if self.isUnlockedMarkdownSource && !self.isMarkdownSource {
+                        self.isUnlockedMarkdownSource = false
+                        NotificationCenter.default.post(name: Document.documentTypeDidChangeNotification, object: self)
+                    }
                     // AppKit 内部の noteNewRecentDocumentURL 呼び出しに頼ると、
                     // autosavesInPlace + 新規 untitled 書類 + 保存直後の close で
                     // Open Recent に登録されない症状が出る (macOS 15 で再現)。

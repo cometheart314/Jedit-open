@@ -951,6 +951,8 @@ extension EditorWindowController {
             convertTextForRichTextState(!isRich, removeAttachments: isRich)
         }
 
+        document.isUnlockedMarkdownSource = isMarkdownToPlain
+
         // ドキュメントタイプを切り替え（Markdown レンダリング時は上で済ませた）
         if isRich {
             // Rich → Plain

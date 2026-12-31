@@ -568,6 +568,18 @@ class EditorWindowController: NSWindowController, NSLayoutManagerDelegate, NSSpl
         updateEditLockButtons()
     }
 
+    /// AppKit はシートを出している間ツールバーの項目を無効にし、閉じるとシートを出す前の
+    /// 状態に戻す。シートの操作で書類の種類が変わると (Markdown の書き込み禁止の解除など)
+    /// 前の書類の種類の状態に戻ってしまうので、戻されたあとで更新し直す。
+    func windowDidEndSheet(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.window?.attachedSheet == nil else { return }
+            self.updateEncodingToolbarItem()
+            self.updateLineEndingToolbarItem()
+            self.updateBomToolbarItem()
+        }
+    }
+
     @objc private func printInfoDidChange(_ notification: Notification) {
         // 自分のドキュメントからの通知かを確認
         guard let document = notification.object as? Document,

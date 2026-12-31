@@ -1406,6 +1406,19 @@ extension Document {
         return documentType == .plain && isMarkdownFileOrType
     }
 
+    /// エンコーディング・改行コード・BOM の値を表示する書類か
+    /// (プレーンテキストと、開いたときの値のまま保存する整形表示の Markdown)
+    var showsTextFormat: Bool {
+        return documentType == .plain || isMarkdownDocument
+    }
+
+    /// エンコーディング・改行コード・BOM を変更できるか。ツールバーと書類情報パネルで共通。
+    /// Markdown は開いたときの値のまま保存するので、書き込み禁止を解除したソース表示でも
+    /// 変更できない (「プレーンテキストとして開く」で開いたものは変更できる)。
+    var canChangeTextFormat: Bool {
+        return documentType == .plain && !(isUnlockedMarkdownSource && isMarkdownSource)
+    }
+
     /// UTI が Markdown か (net.daringfireball.markdown と、それに準拠する型)
     nonisolated static func isMarkdownUTI(_ typeName: String) -> Bool {
         if isMarkdownType(typeName) { return true }

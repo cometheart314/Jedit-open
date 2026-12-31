@@ -237,9 +237,8 @@ extension EditorWindowController {
             return self?.textDocument?.textStorage.string
         }
 
-        // リッチテキストの場合は無効化
-        let isPlainText = textDocument?.documentType == .plain
-        popupButton.isEnabled = isPlainText
+        // リッチテキストと Markdown の場合は無効化
+        popupButton.isEnabled = textDocument?.canChangeTextFormat ?? false
 
         // 制約ベースのサイズ設定
         popupButton.translatesAutoresizingMaskIntoConstraints = false
@@ -323,9 +322,8 @@ extension EditorWindowController {
     func updateEncodingToolbarItem() {
         guard let popup = getEncodingPopupButton() else { return }
 
-        // リッチテキストの場合はエンコーディングポップアップを無効化
-        let isPlainText = textDocument?.documentType == .plain
-        popup.isEnabled = isPlainText
+        // リッチテキストと Markdown の場合はエンコーディングポップアップを無効化
+        popup.isEnabled = textDocument?.canChangeTextFormat ?? false
 
         // 現在のドキュメントエンコーディングを取得
         let encoding = textDocument?.documentEncoding ?? .utf8
@@ -344,8 +342,8 @@ extension EditorWindowController {
 
     /// エンコーディングポップアップの変更ハンドラ
     @objc internal func encodingPopupChanged(_ sender: NSPopUpButton) {
-        // リッチテキストの場合はエンコーディング変更を許可しない
-        if textDocument?.documentType != .plain {
+        // リッチテキストと Markdown の場合はエンコーディング変更を許可しない
+        if textDocument?.canChangeTextFormat != true {
             updateEncodingToolbarItem()
             return
         }
@@ -429,6 +427,7 @@ extension EditorWindowController {
         // BOM は Unicode 系エンコーディングでのみ意味を持つため、
         // エンコーディングが変わったら BOM 項目の可否も見直す
         updateBomToolbarItem()
+        DocumentInfoPanelController.shared.updateForCurrentDocument()
 
         #if DEBUG
         Swift.print("Encoding changed to: \(String.localizedName(of: newEncoding))")
@@ -447,9 +446,8 @@ extension EditorWindowController {
         popupButton.target = self
         popupButton.action = #selector(lineEndingPopupChanged(_:))
 
-        // リッチテキストの場合は無効化
-        let isPlainText = textDocument?.documentType == .plain
-        popupButton.isEnabled = isPlainText
+        // リッチテキストと Markdown の場合は無効化
+        popupButton.isEnabled = textDocument?.canChangeTextFormat ?? false
 
         // 制約ベースのサイズ設定
         popupButton.translatesAutoresizingMaskIntoConstraints = false
@@ -511,9 +509,8 @@ extension EditorWindowController {
     func updateLineEndingToolbarItem() {
         guard let popup = getLineEndingPopupButton() else { return }
 
-        // リッチテキストの場合は改行コードポップアップを無効化
-        let isPlainText = textDocument?.documentType == .plain
-        popup.isEnabled = isPlainText
+        // リッチテキストと Markdown の場合は改行コードポップアップを無効化
+        popup.isEnabled = textDocument?.canChangeTextFormat ?? false
 
         // 現在の改行コードを取得して選択を更新
         let lineEnding = textDocument?.lineEnding ?? .lf
@@ -522,8 +519,8 @@ extension EditorWindowController {
 
     /// 改行コードポップアップの変更ハンドラ
     @objc internal func lineEndingPopupChanged(_ sender: NSPopUpButton) {
-        // リッチテキストの場合は改行コード変更を許可しない
-        if textDocument?.documentType != .plain {
+        // リッチテキストと Markdown の場合は改行コード変更を許可しない
+        if textDocument?.canChangeTextFormat != true {
             updateLineEndingToolbarItem()
             return
         }
@@ -540,6 +537,7 @@ extension EditorWindowController {
         // 改行コードを変更
         document.lineEnding = newLineEnding
         document.updateChangeCount(.changeDone)
+        DocumentInfoPanelController.shared.updateForCurrentDocument()
 
         #if DEBUG
         Swift.print("Line ending changed to: \(newLineEnding.description)")
@@ -821,18 +819,19 @@ extension EditorWindowController {
 
     /// 現在の書類の状態をチェックボックスに反映する
     private func applyBomState(to checkbox: NSButton) {
-        let isPlainText = textDocument?.documentType == .plain
         let encoding = textDocument?.documentEncoding ?? .utf8
-        let isAvailable = isPlainText && EncodingManager.isUnicodeEncoding(encoding)
+        let isUnicode = EncodingManager.isUnicodeEncoding(encoding)
 
-        checkbox.isEnabled = isAvailable
-        checkbox.state = (isAvailable && textDocument?.hasBOM == true) ? .on : .off
+        checkbox.isEnabled = isUnicode && textDocument?.canChangeTextFormat == true
+        // 変更できない Markdown でも、今の値は見せる
+        let showsBOM = isUnicode && textDocument?.showsTextFormat == true
+        checkbox.state = (showsBOM && textDocument?.hasBOM == true) ? .on : .off
     }
 
     /// BOM チェックボックスの変更ハンドラ
     @objc internal func bomCheckboxChanged(_ sender: NSButton) {
         guard let document = textDocument,
-              document.documentType == .plain,
+              document.canChangeTextFormat,
               EncodingManager.isUnicodeEncoding(document.documentEncoding) else {
             // 操作できない状態なら表示を元に戻す
             updateBomToolbarItem()
@@ -844,6 +843,7 @@ extension EditorWindowController {
 
         document.hasBOM = newValue
         document.updateChangeCount(.changeDone)
+        DocumentInfoPanelController.shared.updateForCurrentDocument()
 
         #if DEBUG
         Swift.print("BOM changed to: \(newValue)")
