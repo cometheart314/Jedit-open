@@ -184,7 +184,9 @@ struct SettingsFileOrigin {
     // MARK: - Private
 
     /// バージョンを数として比べ、同じならビルド番号で比べる。
+    /// Mac 版と iOS 版はバージョンの付け方が別なので、違う OS で書き出したものとは比べない。
     private func isNewer(than current: SettingsFileOrigin) -> Bool {
+        guard Self.platformName(platform) == Self.platformName(current.platform) else { return false }
         guard let mine = appVersion, let theirs = current.appVersion else { return false }
         switch mine.compare(theirs, options: .numeric) {
         case .orderedDescending: return true
@@ -198,6 +200,11 @@ struct SettingsFileOrigin {
     /// 同じアプリかどうかを見るための ID。開発版の ".dev" は除く (Jedit iOS の Debug ビルド)。
     private static func appFamily(_ bundleIdentifier: String) -> String {
         bundleIdentifier.hasSuffix(".dev") ? String(bundleIdentifier.dropLast(4)) : bundleIdentifier
+    }
+
+    /// 「macOS 26.2」の「macOS」。
+    private static func platformName(_ platform: String?) -> Substring? {
+        platform?.split(separator: " ").first
     }
 
     private static func appName(of bundle: Bundle) -> String? {

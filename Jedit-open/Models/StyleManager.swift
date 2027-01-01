@@ -66,28 +66,19 @@ class StyleManager {
         if FileManager.default.fileExists(atPath: url.path),
            let data = try? Data(contentsOf: url),
            let collection = Self.decodeStyleCollection(from: data) {
-            // マージ: ビルトインスタイルは常に存在、ユーザー追加スタイルを追加
-            var result: [TextStyle] = []
-
-            // ビルトインスタイルを追加（保存されたデータで上書き可能）
-            for builtIn in TextStyle.builtInStyles {
-                if let saved = collection.styles.first(where: { $0.id == builtIn.id }) {
-                    result.append(saved)
-                } else {
-                    result.append(builtIn)
-                }
-            }
-
-            // ユーザー追加スタイルを追加
-            for style in collection.styles where !style.isBuiltIn {
-                result.append(style)
-            }
-
-            styles = result
+            styles = Self.mergingBuiltInStyles(into: collection.styles)
         } else {
             // 初回起動時はビルトインスタイルのみ
             styles = TextStyle.builtInStyles
         }
+    }
+
+    /// ビルトインスタイルを必ず先頭に置き (保存された値があればそれ)、ユーザー追加スタイルを続ける。
+    private static func mergingBuiltInStyles(into saved: [TextStyle]) -> [TextStyle] {
+        let builtIns = TextStyle.builtInStyles.map { builtIn in
+            saved.first(where: { $0.id == builtIn.id }) ?? builtIn
+        }
+        return builtIns + saved.filter { !$0.isBuiltIn }
     }
 
     /// 保存済みスタイルコレクションをデコードする。
@@ -108,12 +99,40 @@ class StyleManager {
     }
 
     func saveStyles() {
-        let collection = StyleCollection(styles: styles)
+        guard let data = try? Self.encode(styles) else { return }
+        try? data.write(to: stylesFileURL, options: .atomic)
+    }
+
+    private static func encode(_ styles: [TextStyle]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(StyleCollection(styles: styles))
+    }
 
-        guard let data = try? encoder.encode(collection) else { return }
-        try? data.write(to: stylesFileURL, options: .atomic)
+    // MARK: - Settings File (すべての設定を書き出す / 読み込む)
+
+    /// 設定ファイルの中のスタイルのキー。スタイルは UserDefaults ではなく Styles.json にあるので、
+    /// ほかの設定とは別に入れる。値は Styles.json と同じ JSON (Data)。Jedit iOS の Styles.json も同じ形。
+    static let settingsFileKey = "textStyles"
+
+    /// 設定ファイルに入れる値。
+    var settingsFileValue: Data? { try? Self.encode(styles) }
+
+    /// 設定ファイルの値からスタイルを読む。壊れたスタイルは除く。
+    /// 1 つも読めなければ nil (今のスタイルを残す)。
+    static func styles(fromSettingsFileValue value: Any?) -> [TextStyle]? {
+        guard let data = value as? Data,
+              let collection = decodeStyleCollection(from: data),
+              !collection.styles.isEmpty else { return nil }
+        return collection.styles
+    }
+
+    /// すべてのスタイルを、設定ファイルから読んだものに置き換える。書き込めなければ元のまま。
+    func replaceStyles(with newStyles: [TextStyle]) throws {
+        let merged = Self.mergingBuiltInStyles(into: newStyles)
+        try Self.encode(merged).write(to: stylesFileURL, options: .atomic)
+        styles = merged
+        notifyStylesDidChange()
     }
 
     // MARK: - CRUD Operations

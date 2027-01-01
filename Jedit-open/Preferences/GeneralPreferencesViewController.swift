@@ -834,6 +834,8 @@ class GeneralPreferencesViewController: NSViewController {
             "userThemeArray",
             // 書類情報パネル
             "DocumentInfoCountHalfAs05",
+            // 青空文庫形式のルビを有効にする (Jedit Pro の設定。キーは AozoraRubyParser と同じ。Jedit では使わない)
+            "JeditPro.ParseAozoraRuby",
         ]
     }
 
@@ -852,6 +854,11 @@ class GeneralPreferencesViewController: NSViewController {
                 if let value = self.defaults.object(forKey: key) {
                     dict[key] = value
                 }
+            }
+
+            // スタイルは UserDefaults ではなくファイルにあるので、別に入れる。
+            if let styles = StyleManager.shared.settingsFileValue {
+                dict[StyleManager.settingsFileKey] = styles
             }
 
             // Jedit が書き出した設定ファイルであることの目印と、書き出し元の情報
@@ -895,6 +902,7 @@ class GeneralPreferencesViewController: NSViewController {
             let hasMarker = dict[SettingsFileOrigin.formatKey] != nil
             let unknownKeys = dict.keys.filter {
                 !knownKeys.contains($0) && !SettingsFileOrigin.infoKeys.contains($0)
+                    && $0 != StyleManager.settingsFileKey
             }
 
             if !hasMarker && !unknownKeys.isEmpty {
@@ -915,7 +923,11 @@ class GeneralPreferencesViewController: NSViewController {
                 settingsToApply[key] = sanitized
             }
 
-            if settingsToApply.isEmpty {
+            // スタイル。入っていない (以前の Jedit で書き出した) か、壊れていれば nil で、今のスタイルを残す。
+            let importedStyles = StyleManager.styles(
+                fromSettingsFileValue: dict[StyleManager.settingsFileKey])
+
+            if settingsToApply.isEmpty && importedStyles == nil {
                 let alert = NSAlert()
                 alert.messageText = NSLocalizedString("Import Failed", comment: "")
                 alert.informativeText = NSLocalizedString("This file does not contain any Jedit settings.", comment: "")
@@ -939,6 +951,22 @@ class GeneralPreferencesViewController: NSViewController {
             confirm.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
             confirm.beginSheetModal(for: window) { confirmResponse in
                 guard confirmResponse == .alertFirstButtonReturn else { return }
+
+                // 失敗することのあるスタイルの書き込みを先に済ませる。書けなければ、ほかの設定も変えない。
+                if let importedStyles {
+                    do {
+                        try StyleManager.shared.replaceStyles(with: importedStyles)
+                    } catch {
+                        confirm.window.orderOut(nil)
+                        let alert = NSAlert()
+                        alert.messageText = NSLocalizedString("Import Failed", comment: "")
+                        alert.informativeText = error.localizedDescription
+                        alert.alertStyle = .warning
+                        alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
+                        alert.beginSheetModal(for: window, completionHandler: nil)
+                        return
+                    }
+                }
 
                 for (key, value) in settingsToApply {
                     self.defaults.set(value, forKey: key)
